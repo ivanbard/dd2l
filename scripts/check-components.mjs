@@ -45,9 +45,10 @@ try {
   const frame = () => page.frameLocator('.generated-components');
   await frame().locator('li strong').getByText('Check the requirements', { exact: true }).waitFor();
   assert.match(await frame().getByRole('heading', { name: 'Requirements', exact: true }).evaluate(element => getComputedStyle(element).fontFamily), /^"?Manrope\b/);
-  assert.match(await frame().getByRole('textbox', { name: 'Assignment draft' }).evaluate(element => getComputedStyle(element).fontFamily), /^"?Source Sans 3/);
+  const draftFont = await frame().getByRole('textbox', { name: 'Assignment draft' }).evaluate(element => getComputedStyle(element).font);
+  assert.match(draftFont, /^600 .*Manrope\b/);
   await frame().locator('html').evaluate(async () => {
-    const fonts = await Promise.all(['400 16px "Source Sans 3"', 'italic 400 16px "Source Sans 3"', '600 18px Manrope']
+    const fonts = await Promise.all(['600 16px Manrope', '700 16px Manrope']
       .map(font => document.fonts.load(font)));
     if (fonts.some(([font]) => font?.status !== 'loaded')) throw new Error('Bundled workspace fonts did not load');
   });

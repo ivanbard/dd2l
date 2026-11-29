@@ -83,9 +83,10 @@ try {
   assert.match(await page.locator('#widget-deadlines').textContent(), /Assignment 3/);
   assert.match(await page.locator('#widget-announcements').textContent(), /Midterm review/);
   assert.match(await page.locator('#heading').evaluate(element => getComputedStyle(element).fontFamily), /^"?Manrope\b/);
-  assert.match(await page.locator('#prompt').evaluate(element => getComputedStyle(element).fontFamily), /^"?Source Sans 3/);
+  const promptFont = await page.locator('#prompt').evaluate(element => getComputedStyle(element).font);
+  assert.match(promptFont, /^600 .*Manrope\b/);
   await page.evaluate(async () => {
-    const fonts = await Promise.all(['400 16px "Source Sans 3"', 'italic 400 16px "Source Sans 3"', '600 26px Manrope']
+    const fonts = await Promise.all(['600 16px Manrope', '700 16px Manrope']
       .map(font => document.fonts.load(font)));
     if (fonts.some(([font]) => font?.status !== 'loaded')) throw new Error('Local app fonts did not load');
   });
