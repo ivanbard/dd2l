@@ -7,6 +7,7 @@ import { validComponents, componentSourceIds } from './component-contract.js';
 import { createWorkspaceStore, exportWorkspaceDraft } from './workspace-storage.js';
 
 const $ = id => document.getElementById(id);
+const home = document.querySelector('.home');
 const canvas = createWorkspace($('canvas-host'), notice, saveWorkspace, exportWorkspaceDraft);
 let workspaceStore, storedScope, draftRecord, pendingSaves = 0, saveQueue = Promise.resolve();
 const unsavedWork = new Map();
@@ -96,7 +97,7 @@ async function refreshSavedWork() {
         $('canvas-title').textContent = fresh.program.title; $('canvas-workspace').hidden = false;
         $('assignment-workspace').hidden = true; $('results').hidden = true;
         $('canvas-sources').disabled = false; $('canvas-sources').setAttribute('aria-expanded', 'false');
-        $('workspace').classList.add('has-results'); $('canvas-title').focus(); notice();
+        showResultsMode(); $('canvas-title').focus(); notice();
       } catch (error) { if (error.name !== 'AbortError') notice(error.message); }
     });
     const download = element('button', 'Export draft'); download.type = 'button';
@@ -208,21 +209,23 @@ async function askAI() {
     if (aiRequest !== current) return;
     const componentPrevious = previousCanvas && validComponents(previousCanvas.program);
     const data = await aiAction('answer', { q: $('prompt').value.trim(), course: $('course').value,
+      ...(assignmentContext?.course === $('course').value ? { assignment: assignmentContext.id } : {}),
       context: taskContext || null, canvas: componentPrevious ? null : previousCanvas,
       components: componentPrevious ? previousCanvas : null, scope: storedScope,
       model: $('model').value, consent: true }, current.signal);
     if (aiRequest !== current) return;
-    $('workspace').classList.add('has-results');
+    showResultsMode();
     if (data.workspace) {
       showAssignment(data.workspace, status?.demo || false);
       const stopped = data.workspace.research?.find(item => item.message);
-      if (stopped) notice(stopped.message);
+      if (stopped && !data.workspace.question && !data.components && !data.canvas) notice(stopped.message);
       if (data.workspace.kind === 'task') taskContext.summary = JSON.stringify({
         question: data.workspace.question,
         sections: data.workspace.sections.map(({ title, purpose }) => ({ title, purpose })),
         answer: data.answer || '', view: data.view || null,
       }).slice(0, 12_000);
       if (data.workspace.question || data.answerWarning) {
+        $('canvas-workspace').hidden = true;
         if (data.answerWarning) notice(data.answerWarning);
         $('assignment-heading').focus();
         return;
@@ -287,6 +290,14 @@ function notice(text = '') {
   $('notice').hidden = !text;
 }
 
+function showResultsMode(active = true) {
+  const workspace = $('workspace');
+  if (workspace.classList.contains('has-results') === active) return;
+  workspace.classList.toggle('has-results', active);
+  if (active) workspace.append(home);
+  else workspace.prepend(home);
+}
+
 function date(value) {
   const stamp = new Date(value);
   return value && !Number.isNaN(stamp.valueOf()) ? stamp.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Unknown';
@@ -318,7 +329,7 @@ function reset() {
   updateComposer();
   $('results').hidden = true;
   $('result-list').replaceChildren();
-  $('workspace').classList.remove('has-results');
+  showResultsMode(false);
   $('prompt').focus();
 }
 
@@ -341,7 +352,7 @@ function showAssignment(workspace, demo = false) {
     $('course').value = choice.course;
     if ($('model').value) askAI(); else search();
   });
-  if (workspace) $('workspace').classList.add('has-results');
+  if (workspace) showResultsMode();
 }
 
 async function search(browse = false) {
@@ -361,7 +372,7 @@ async function search(browse = false) {
       $('assignment-heading').focus();
       return;
     }
-    $('workspace').classList.add('has-results');
+    showResultsMode();
     $('results').hidden = false;
     $('results-title').textContent = !data.total ? 'No search results' : browse ? 'Course materials' : 'Search results';
     $('result-count').textContent = data.total ? `${Math.min(30, data.total)} of ${data.total} sources` : '';

@@ -44,19 +44,21 @@ export function renderAssignmentWorkspace(target, workspace, demo, choose) {
   target.replaceChildren();
   target.hidden = !workspace;
   if (!workspace) return;
-  if (workspace.kind === 'task') { renderTask(target, workspace, demo); return; }
-  const heading = element('h2', workspace.status === 'resolved' ? workspace.title : workspace.status === 'choose' ? 'Which assignment?' : 'Assignment not found');
+  const heading = element('h2', workspace.kind === 'task' ? (workspace.question || workspace.title) :
+    workspace.status === 'resolved' ? workspace.title : workspace.status === 'choose' ? 'Which assignment?' : 'Assignment not found');
   heading.id = 'assignment-heading';
   heading.tabIndex = -1;
   target.append(heading);
+  if (workspace.kind === 'task') {
+    if (workspace.question) {
+      if (workspace.choices?.length) appendChoices(target, workspace.choices, choose);
+      else if (!workspace.context.sourceIds.length && workspace.research?.some(item => item.outcome === 'needs_login')) target.append(element('p', workspace.goal));
+    } else renderTask(target, workspace, demo);
+    return;
+  }
   if (workspace.status !== 'resolved') {
     target.append(element('p', workspace.status === 'choose' ? 'Choose the assignment you want to work on.' : 'No matching assignment in the accessible cache. Try another course or refresh after collection finishes.'));
-    for (const choice of workspace.choices) {
-      const button = element('button', `${choice.courseName} · ${choice.title}`, 'course-item');
-      button.type = 'button';
-      button.addEventListener('click', () => choose(choice));
-      target.append(button);
-    }
+    appendChoices(target, workspace.choices, choose);
     return;
   }
   target.append(element('p', workspace.courseName, 'source-meta'));
@@ -88,21 +90,24 @@ export function renderAssignmentWorkspace(target, workspace, demo, choose) {
   target.append(grid);
 }
 
+function appendChoices(target, choices, choose) {
+  const list = element('div', undefined, 'assignment-choices');
+  for (const choice of choices) {
+    const button = element('button', choice.title, 'course-item');
+    button.append(element('small', choice.courseName));
+    button.type = 'button';
+    button.addEventListener('click', () => choose(choice));
+    list.append(button);
+  }
+  target.append(list);
+}
+
 function renderTask(target, workspace, demo) {
-  const heading = element('h2', workspace.title);
-  heading.id = 'assignment-heading';
-  heading.tabIndex = -1;
-  target.append(element('p', 'YOUR WORKSPACE', 'eyebrow'), heading, element('p', workspace.goal));
   if (workspace.research?.length) {
     const live = element('div', undefined, 'research-status');
     live.append(element('p', `Checked Brightspace during this request · ${workspace.research.length} connector operations`, 'retrieval-note'));
     for (const item of workspace.research) live.append(element('p', `${item.section}: ${item.outcome}${item.message ? ` · ${item.message}` : ''}`, 'source-meta'));
     target.append(live);
-  }
-  if (workspace.question) {
-    const question = element('p', workspace.question, 'notice');
-    question.setAttribute('role', 'status');
-    target.append(question);
   }
   if (workspace.catalogueCount < workspace.total) target.append(element('p',
     `Planned from ${workspace.catalogueCount} of ${workspace.total} cached records. Narrow the course or describe the missing topic if needed.`, 'retrieval-note'));
@@ -129,5 +134,4 @@ function renderTask(target, workspace, demo) {
     group.append(grid);
     target.append(group);
   }
-  target.append(element('p', 'Describe what you want to do next to adapt this workspace. New search clears its goal. All records reflect the local cache.', 'retrieval-note'));
 }

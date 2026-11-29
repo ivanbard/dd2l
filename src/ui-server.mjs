@@ -99,17 +99,26 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
           if (components && data.scope !== workspaceScope(inventory)) { send(409, { error: 'The school account changed. Reopen your saved work for this account.' }); return; }
           if (components && !validComponents(components.program, taskCatalogue(inventory, course))) { send(404, { error: 'Some workspace sources are no longer accessible. Your saved draft remains on this device.' }); return; }
           if (course && !inventory.courses.some(c => c.id === course)) { send(404, { error: 'Course is not available in this inventory.' }); return; }
+          const selected = assignment && inventory.assignments?.find(item => item.course === course && item.id === assignment);
+          if (assignment && !selected) { send(404, { error: 'Assignment is not available in this inventory.' }); return; }
+          const request = selected ? `${q}\nSelected assignment: ${selected.title.slice(0, 160)}` : q;
           const controller = new AbortController();
           const abort = () => controller.abort();
           res.on('close', abort);
           try {
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
             const research = createResearch({ connector, inventoryPath, scope: course, accountScope: inventory.scope || '', signal });
-            const task = await composeTaskWorkspace(llm, inventory, q, model, course, context, signal,
+            const task = await composeTaskWorkspace(llm, inventory, request, model, course, context, signal,
               () => readInventory(inventoryPath), research);
-            if (task.workspace.question) { send(200, task); return; }
+            if (task.workspace.question) {
+              const current = readInventory(inventoryPath);
+              const choice = !selected && workspaceScope(current) === workspaceScope(inventory) && assignmentWorkspace(current, q, course);
+              const choices = choice?.status === 'choose' ? choice.choices.filter(item => !course || item.course === course) : [];
+              if (choices.length > 1) task.workspace.choices = choices;
+              send(200, task); return;
+            }
             try {
-              const generated = await llm.generateWorkspace(`Goal: ${task.workspace.goal}\nCurrent request: ${q}`, model, task.sources, components || canvas, signal);
+              const generated = await llm.generateWorkspace(`Goal: ${task.workspace.goal}\nCurrent request: ${request}`, model, task.sources, components || canvas, signal);
               if (!validComponents(generated, task.sources) && !validCanvas(generated)) throw new Error('Invalid generated workspace');
               const currentInventory = readInventory(inventoryPath);
               if (!sourcesAvailable(inventory, currentInventory, task.sources, course)) {
