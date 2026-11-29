@@ -1,27 +1,20 @@
 @font-face {
-  font-family: 'Source Sans 3';
-  src: url('./assets/source-sans-3.woff2') format('woff2');
-  font-weight: 200 900;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Source Sans 3';
-  src: url('./assets/source-sans-3-italic.woff2') format('woff2');
-  font-weight: 200 900;
-  font-style: italic;
-  font-display: swap;
-}
-
-@font-face {
   font-family: 'Manrope';
   src: url('./assets/manrope-semibold.woff2') format('woff2');
   font-weight: 600;
   font-display: swap;
 }
 
+@font-face {
+  font-family: 'Manrope';
+  src: url('./assets/manrope-bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
 :root {
-  --app-font-sans: 'Source Sans 3', 'Segoe UI', system-ui, sans-serif;
-  --app-font-heading: 'Manrope', var(--app-font-sans);
+  --app-font-sans: 'Manrope', 'Segoe UI', system-ui, sans-serif;
   font-family: var(--app-font-sans);
+  font-weight: 600;
+  font-synthesis: style;
 }

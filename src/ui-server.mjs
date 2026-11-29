@@ -183,7 +183,7 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
         send(200, frame.html, 'text/html; charset=utf-8', frame.policy); return;
       }
       const path = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-      if (!/^(?:index\.html|app\.js|canvas\.js|canvas-contract\.js|component-contract\.js|workspace-plan\.js|workspace\.js|workspace-storage\.js|widgets\.js|widget-layout\.js|assignment-workspace\.js|answer-view\.js|answer-renderer\.js|loading\.js|(?:style|typography)\.css|assets\/(?:[a-z-]+\.(?:svg|png)|(?:source-sans-3(?:-italic)?|manrope-semibold)\.woff2))$/.test(path)) { send(404, { error: 'Not found.' }); return; }
+      if (!/^(?:index\.html|app\.js|canvas\.js|canvas-contract\.js|component-contract\.js|workspace-plan\.js|workspace\.js|workspace-storage\.js|widgets\.js|widget-layout\.js|assignment-workspace\.js|answer-view\.js|answer-renderer\.js|loading\.js|(?:style|typography)\.css|assets\/(?:[a-z-]+\.(?:svg|png)|manrope-(?:semibold|bold)\.woff2))$/.test(path)) { send(404, { error: 'Not found.' }); return; }
       send(200, await readFile(join(root, path)), mime[extname(path)]);
     } catch (error) {
       send(error.code === 'ENOENT' ? 404 : 503, { error: error.public ? error.message : error.code === 'ENOENT' ? 'Not found.' : 'Local data or AI service is unavailable. Retry after the current operation finishes.' });
