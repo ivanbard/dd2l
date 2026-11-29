@@ -96,13 +96,15 @@ try {
   }
 
   program = { title: 'Afternoon planner', answer: 'Allocate your available study time.', html: '<h1>Plan your afternoon</h1><label>Minutes available<input name="minutes" type="range" min="30" max="240" value="180"></label><p>Adjust the slider to change your plan.</p>', css: 'label{display:block}input{width:100%}',
-    js: 'const minutes=Number(state.inputs?.minutes?.value || 180); return {state,html:`<h1>Plan your afternoon</h1><label>Minutes available<input name="minutes" type="range" min="30" max="240" value="${minutes}"></label><p>${Math.round(minutes/2)} minutes for each priority</p>`};' };
+    js: 'const minutes = Number(state.inputs.minutes?.value || 0); return {state,html:`<h1>Plan your afternoon</h1><label>Minutes available<input name="minutes" type="range" min="30" max="240" value="${minutes}"></label><math><mfrac><mi>m</mi><mn>2</mn></mfrac></math><output>${Math.round(minutes/2)} minutes for each priority</output>`};' };
   await send('I have three hours; help me plan across my courses');
   await canvas().getByRole('heading', { name: 'Plan your afternoon' }).waitFor();
+  assert.equal(await canvas().locator('math mfrac').count(), 1);
+  await canvas().locator('output').getByText('90 minutes for each priority', { exact: true }).waitFor();
   await canvas().getByRole('slider').fill('120');
   await canvas().getByText('60 minutes for each priority', { exact: true }).waitFor();
 
-  program = { title: 'Choice controls', answer: 'Choose an answer.', html: '<h1>Choose a class</h1><label><input name="class" type="radio" value="one"> Class one</label><label><input name="class" type="radio" value="two"> Class two</label><button data-action="refresh">Refresh view</button>', css: '', js: 'return {state:{view:"practice"}};' };
+  program = { title: 'Choice controls', answer: 'Choose an answer.', html: '<h1>Choose a class</h1><label><input name="class" type="radio" value="one"> Class one</label><label><input name="class" type="radio" value="two"> Class two</label><button data-action="refresh">Refresh view</button>', css: '', js: 'return {state:{view:"practice",inputs:{class:"one"}}};' };
   await send('Test a practice question with radio choices');
   await canvas().getByRole('radio', { name: 'Class one' }).check();
   await canvas().getByRole('button', { name: 'Refresh view' }).click();

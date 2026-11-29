@@ -216,7 +216,8 @@ test('Mantine generation uses the existing model connection, source-bound compon
     const body = JSON.parse(options.body), input = JSON.parse(body.input[0].content);
     assert.equal(body.model, 'chosen-model'); assert.equal(body.store, false);
     assert.ok(body.text.format.schema.properties.program.anyOf[0].properties.layout);
-    assert.match(body.instructions, /permanent saved draft editor/);
+    assert.match(body.instructions, /app already provides the assignment draft/);
+    assert.match(body.instructions, /state\.inputs\.cutoff\?\.value/);
     assert.equal(input.sources[0].url, undefined);
     assert.equal(input.previousWorkspace.state.draft, 'My work');
     const output = { program: malicious ? { ...program, js: 'bad()' } : program };

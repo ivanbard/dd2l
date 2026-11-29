@@ -71,7 +71,7 @@ export function createCanvas(target, report) {
             frame.dataset.ready = 'true';
           }));
         }
-        else if (data.type === 'height' && Number.isFinite(data.height)) frame.style.height = `${Math.min(1600, Math.max(360, data.height))}px`;
+        else if (data.type === 'height' && Number.isFinite(data.height)) frame.style.height = `${Math.min(12000, Math.max(72, data.height))}px`;
         else if (data.type === 'error' && typeof data.message === 'string') {
           frame.inert = true;
           lastError = data.message.slice(0, 600); report(lastError);
