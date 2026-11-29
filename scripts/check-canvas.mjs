@@ -22,6 +22,7 @@ try {
       canvasClicks.push({ target: event.target.outerHTML?.slice(0, 200), x: event.clientX, y: event.clientY });
     }, true);
   });
+  const navigate = async selector => { await page.locator('#nav-toggle').click(); await page.locator(selector).click(); };
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/llm/status', route => route.fulfill({ json: { active: 'test', accounts: [] } }));
@@ -82,12 +83,12 @@ try {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: '.dd2l/ui-canvas-mobile.png', fullPage: true });
 
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
   assert.equal(await page.locator('#canvas-workspace').isVisible(), false);
   program = { title: 'Memory practice', answer: 'Practice retrieval.', html: '<h1>Memory practice</h1><p>What distinguishes working memory?</p><button data-action="reveal">Reveal explanation</button><div id="explanation"></div>',
     css: 'button{padding:12px}', js: 'if(event.action === "reveal") state.revealed=true; return {state,html:`<h1>Memory practice</h1><p>What distinguishes working memory?</p><button data-action="reveal">Reveal explanation</button><div id="explanation">${state.revealed ? "Working memory holds and manipulates information." : ""}</div>`};' };
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt) await page.locator('#new-chat').click();
+    if (attempt) await navigate('#new-chat');
     await send('Prepare me for the memory seminar with practice questions');
     assert.equal(requests.at(-1).canvas, null);
     assert.equal(await canvas().locator('#explanation').textContent(), '');
@@ -96,13 +97,15 @@ try {
   }
 
   program = { title: 'Afternoon planner', answer: 'Allocate your available study time.', html: '<h1>Plan your afternoon</h1><label>Minutes available<input name="minutes" type="range" min="30" max="240" value="180"></label><p>Adjust the slider to change your plan.</p>', css: 'label{display:block}input{width:100%}',
-    js: 'const minutes=Number(state.inputs?.minutes?.value || 180); return {state,html:`<h1>Plan your afternoon</h1><label>Minutes available<input name="minutes" type="range" min="30" max="240" value="${minutes}"></label><p>${Math.round(minutes/2)} minutes for each priority</p>`};' };
+    js: 'const minutes = Number(state.inputs.minutes?.value || 0); return {state,html:`<h1>Plan your afternoon</h1><label>Minutes available<input name="minutes" type="range" min="30" max="240" value="${minutes}"></label><math><mfrac><mi>m</mi><mn>2</mn></mfrac></math><output>${Math.round(minutes/2)} minutes for each priority</output>`};' };
   await send('I have three hours; help me plan across my courses');
   await canvas().getByRole('heading', { name: 'Plan your afternoon' }).waitFor();
+  assert.equal(await canvas().locator('math mfrac').count(), 1);
+  await canvas().locator('output').getByText('90 minutes for each priority', { exact: true }).waitFor();
   await canvas().getByRole('slider').fill('120');
   await canvas().getByText('60 minutes for each priority', { exact: true }).waitFor();
 
-  program = { title: 'Choice controls', answer: 'Choose an answer.', html: '<h1>Choose a class</h1><label><input name="class" type="radio" value="one"> Class one</label><label><input name="class" type="radio" value="two"> Class two</label><button data-action="refresh">Refresh view</button>', css: '', js: 'return {state:{view:"practice"}};' };
+  program = { title: 'Choice controls', answer: 'Choose an answer.', html: '<h1>Choose a class</h1><label><input name="class" type="radio" value="one"> Class one</label><label><input name="class" type="radio" value="two"> Class two</label><button data-action="refresh">Refresh view</button>', css: '', js: 'return {state:{view:"practice",inputs:{class:"one"}}};' };
   await send('Test a practice question with radio choices');
   await canvas().getByRole('radio', { name: 'Class one' }).check();
   await canvas().getByRole('button', { name: 'Refresh view' }).click();
@@ -125,7 +128,7 @@ try {
   await send('Run the timeout fixture');
   await page.getByText('The generated workspace took too long to respond. Your last saved progress is retained.', { exact: true }).waitFor();
   assert.equal(await page.locator('#send').isEnabled(), true);
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
   assert.deepEqual(errors, []);
   console.log('Canvas checks passed: assignment, practice, planner, state preservation, verified sources, mobile, markup/worker isolation and timeout recovery.');
 } catch (error) {

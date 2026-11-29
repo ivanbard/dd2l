@@ -7,74 +7,112 @@ const element = (tag, text, className) => {
 const date = value => value ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Not retrieved';
 const labels = { missing: 'Not retrieved', inaccessible: 'Inaccessible', not_configured: 'Not configured', stale: 'Stale cache', available: 'Cached' };
 
-function sourceLink(source, demo, label = 'Open assignment in Brightspace ↗') {
-  if (demo) return element('small', 'Demo · sample coursework', 'source-meta');
-  const link = element('a', label);
-  link.href = source.url;
+export function externalLink(url, label) {
+  const link = element('a', undefined, 'external-link');
+  const icon = element('img'); icon.src = '/assets/external-link.svg'; icon.alt = ''; icon.width = icon.height = 14;
+  link.append(icon);
+  link.href = url;
+  link.title = label;
+  link.setAttribute('aria-label', `${label} (opens in a new tab)`);
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   return link;
+}
+
+function sourceTitle(tag, source, demo, label) {
+  const heading = element(tag, source.title, 'source-title');
+  if (!demo) heading.append(externalLink(source.url, label));
+  return heading;
+}
+
+function rubricTable(rows, title) {
+  const table = element('table', undefined, 'rubric-table');
+  table.setAttribute('aria-label', title);
+  const header = table.createTHead().insertRow();
+  for (const label of ['Criterion', 'Points', 'Requirement']) {
+    const cell = element('th', label); cell.scope = 'col'; header.append(cell);
+  }
+  const body = table.createTBody();
+  for (const { criterion, points, description } of rows) {
+    const row = body.insertRow();
+    const heading = element('th', criterion); heading.scope = 'row'; row.append(heading);
+    row.insertCell().textContent = points ?? '—';
+    row.insertCell().textContent = description || '—';
+  }
+  return table;
 }
 
 export function renderAssignmentWorkspace(target, workspace, demo, choose) {
   target.replaceChildren();
   target.hidden = !workspace;
   if (!workspace) return;
-  if (workspace.kind === 'task') { renderTask(target, workspace, demo); return; }
-  const heading = element('h2', workspace.status === 'resolved' ? workspace.title : workspace.status === 'choose' ? 'Which assignment?' : 'Assignment not found');
+  const shortPrompt = !!workspace.question || ['choose', 'missing'].includes(workspace.status);
+  target.classList.toggle('centered-output', shortPrompt || workspace.status === 'resolved');
+  target.classList.toggle('centered-message', shortPrompt);
+  const heading = element('h2', workspace.kind === 'task' ? (workspace.choices?.length ? 'Which assignment?' : workspace.question || workspace.title) :
+    workspace.status === 'resolved' ? workspace.title : workspace.status === 'choose' ? 'Which assignment?' : 'Assignment not found');
   heading.id = 'assignment-heading';
   heading.tabIndex = -1;
+  if (workspace.kind === 'task' && workspace.question && !workspace.choices?.length) heading.className = 'clarifying-message';
   target.append(heading);
-  if (workspace.status !== 'resolved') {
-    target.append(element('p', workspace.status === 'choose' ? 'Choose the assignment you want to work on.' : 'No matching assignment in the accessible cache. Try another course or refresh after collection finishes.'));
-    for (const choice of workspace.choices) {
-      const button = element('button', `${choice.courseName} · ${choice.title}`, 'course-item');
-      button.type = 'button';
-      button.addEventListener('click', () => choose(choice));
-      target.append(button);
-    }
+  if (workspace.kind === 'task') {
+    if (workspace.question) {
+      if (workspace.choices?.length) appendChoices(target, workspace.choices, choose);
+    } else renderTask(target, workspace, demo);
     return;
   }
-  target.append(element('p', `${workspace.courseName} · ${workspace.stale ? 'Stale cache' : 'Cached'} · ${date(workspace.lastSuccess)}`, 'source-meta'));
-  const overview = element('article', undefined, 'widget assignment-overview');
-  overview.append(element('p', workspace.intent === 'submit' ? 'SUBMISSION CHECK' : 'YOUR ASSIGNMENT', 'eyebrow'),
-    element('h3', `Due ${date(workspace.dueDate)}`), element('p', workspace.submissionStatus),
-    element('p', `Opens ${date(workspace.startDate)} · Closes ${date(workspace.endDate)}`, 'source-meta'),
-    sourceLink(workspace, demo, 'Open submission dropbox in Brightspace ↗'));
+  if (workspace.status !== 'resolved') {
+    target.append(element('p', workspace.status === 'choose' ? 'Choose the assignment you want to work on.' : 'No matching assignment in the accessible cache. Try another course or refresh after collection finishes.'));
+    if (workspace.choices.length) appendChoices(target, workspace.choices, choose);
+    return;
+  }
+  target.append(element('p', workspace.courseName, 'source-meta'));
+  const overview = element('section', undefined, 'assignment-overview');
+  overview.append(sourceTitle('h3', { ...workspace, title: workspace.intent === 'submit' ? 'Submission check' : 'Overview' }, demo, 'Open submission dropbox in Brightspace'));
+  const facts = element('dl');
+  const summary = [['Due', date(workspace.dueDate)], ['Submission status', workspace.submissionStatus],
+    ...[['Opens', workspace.startDate], ['Closes', workspace.endDate]].filter(([, value]) => value).map(([label, value]) => [label, date(value)])];
+  for (const [label, value] of summary) {
+    const item = element('div'); item.append(element('dt', label), element('dd', value)); facts.append(item);
+  }
+  overview.append(facts, element('p', `${workspace.stale ? 'Stale cache' : 'Cached'} · ${date(workspace.lastSuccess)}`, 'source-meta'));
   target.append(overview);
   const grid = element('div', undefined, 'assignment-grid');
   for (const record of [...workspace.records, ...workspace.supporting]) {
-    const card = element('article', undefined, 'widget assignment-card');
+    const card = element('article', undefined, 'assignment-card');
     card.dataset.category = record.category;
-    card.append(element('p', record.reason || labels[record.status], 'eyebrow'), element('h3', record.title));
-    if (record.text) {
+    card.append(sourceTitle('h3', record, demo, `Open ${record.title} in Brightspace`));
+    if (record.rows?.length) card.append(rubricTable(record.rows, record.title));
+    else if (record.text) {
       const details = element('details');
-      details.open = ['instructions', 'rubric'].includes(record.category);
+      details.open = record.category === 'instructions';
       details.append(element('summary', 'Read source'), element('p', record.text, 'assignment-text'));
       card.append(details);
-    } else card.append(element('p', record.status === 'available' ? 'No text in the cached response. Check Brightspace for details.' : `${labels[record.status]}. Check Brightspace or refresh after collection finishes.`));
-    card.append(element('p', `${labels[record.status]} · Last retrieved ${date(record.lastSuccess)}`, 'source-meta'), sourceLink(record, demo,
-      record.reason ? 'Open source in Brightspace ↗' : 'Open assignment in Brightspace ↗'));
+    } else card.append(element('p', record.status === 'available' ? 'No text in the cached response.' : labels[record.status]));
+    if (record.lastSuccess || record.reason) card.append(element('p', [record.reason, record.lastSuccess && `${labels[record.status]} · ${date(record.lastSuccess)}`].filter(Boolean).join(' · '), 'source-meta'));
     grid.append(card);
   }
-  target.append(grid, element('p', 'Follow-up questions use this assignment. Choose New search or change course to clear it. Cached submissions do not confirm current submission status.', 'retrieval-note'));
+  target.append(grid);
+}
+
+function appendChoices(target, choices, choose) {
+  const list = element('div', undefined, 'assignment-choices');
+  for (const choice of choices) {
+    const button = element('button', choice.title, 'course-item');
+    button.append(element('small', choice.courseName));
+    button.type = 'button';
+    button.addEventListener('click', () => choose(choice));
+    list.append(button);
+  }
+  target.append(list);
 }
 
 function renderTask(target, workspace, demo) {
-  const heading = element('h2', workspace.title);
-  heading.id = 'assignment-heading';
-  heading.tabIndex = -1;
-  target.append(element('p', 'YOUR WORKSPACE', 'eyebrow'), heading, element('p', workspace.goal));
   if (workspace.research?.length) {
     const live = element('div', undefined, 'research-status');
     live.append(element('p', `Checked Brightspace during this request · ${workspace.research.length} connector operations`, 'retrieval-note'));
     for (const item of workspace.research) live.append(element('p', `${item.section}: ${item.outcome}${item.message ? ` · ${item.message}` : ''}`, 'source-meta'));
     target.append(live);
-  }
-  if (workspace.question) {
-    const question = element('p', workspace.question, 'notice');
-    question.setAttribute('role', 'status');
-    target.append(question);
   }
   if (workspace.catalogueCount < workspace.total) target.append(element('p',
     `Planned from ${workspace.catalogueCount} of ${workspace.total} cached records. Narrow the course or describe the missing topic if needed.`, 'retrieval-note'));
@@ -83,24 +121,22 @@ function renderTask(target, workspace, demo) {
     group.append(element('h3', section.title), element('p', section.purpose, 'retrieval-note'));
     const grid = element('div', undefined, 'assignment-grid');
     for (const source of section.sources) {
-      const card = element('article', undefined, 'widget assignment-card');
+      const card = element('article', undefined, 'assignment-card');
       card.dataset.category = source.category;
       const citation = workspace.context.sourceIds.indexOf(source.id) + 1;
       if (citation && !target.querySelector(`#answer-source-${citation}`)) {
         card.id = `answer-source-${citation}`;
         card.tabIndex = -1;
       }
-      card.append(element('p', `${source.courseName} · ${labels[source.status] || 'Cached'}`, 'eyebrow'), element('h4', source.title));
+      card.append(sourceTitle('h4', source, demo, `Open ${source.title} in Brightspace`), element('p', `${source.courseName} · ${labels[source.status] || 'Cached'}`, 'source-meta'));
       if (source.dueDate) card.append(element('p', `Due ${date(source.dueDate)}`));
       const details = element('details');
       details.open = section.sources.length <= 3;
       details.append(element('summary', 'Read source'), element('p', source.text, 'assignment-text'));
-      card.append(details, element('p', `${source.stale ? 'Stale cache' : labels[source.status] || 'Cached'} · Last retrieved ${date(source.lastSuccess)}`, 'source-meta'),
-        sourceLink(source, demo, source.url.includes('/dropbox/') ? 'Open assignment in Brightspace ↗' : 'Open course in Brightspace ↗'));
+      card.append(details, element('p', `${source.stale ? 'Stale cache' : labels[source.status] || 'Cached'} · Last retrieved ${date(source.lastSuccess)}`, 'source-meta'));
       grid.append(card);
     }
     group.append(grid);
     target.append(group);
   }
-  target.append(element('p', 'Describe what you want to do next to adapt this workspace. New search clears its goal. All records reflect the local cache.', 'retrieval-note'));
 }
