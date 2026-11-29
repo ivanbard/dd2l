@@ -44,6 +44,9 @@ export function renderAssignmentWorkspace(target, workspace, demo, choose) {
   target.replaceChildren();
   target.hidden = !workspace;
   if (!workspace) return;
+  const shortPrompt = !!workspace.question || ['choose', 'missing'].includes(workspace.status);
+  target.classList.toggle('centered-output', shortPrompt || workspace.status === 'resolved');
+  target.classList.toggle('centered-message', shortPrompt);
   const heading = element('h2', workspace.kind === 'task' ? (workspace.choices?.length ? 'Which assignment?' : workspace.question || workspace.title) :
     workspace.status === 'resolved' ? workspace.title : workspace.status === 'choose' ? 'Which assignment?' : 'Assignment not found');
   heading.id = 'assignment-heading';
@@ -58,7 +61,7 @@ export function renderAssignmentWorkspace(target, workspace, demo, choose) {
   }
   if (workspace.status !== 'resolved') {
     target.append(element('p', workspace.status === 'choose' ? 'Choose the assignment you want to work on.' : 'No matching assignment in the accessible cache. Try another course or refresh after collection finishes.'));
-    appendChoices(target, workspace.choices, choose);
+    if (workspace.choices.length) appendChoices(target, workspace.choices, choose);
     return;
   }
   target.append(element('p', workspace.courseName, 'source-meta'));

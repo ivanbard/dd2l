@@ -22,6 +22,7 @@ try {
       canvasClicks.push({ target: event.target.outerHTML?.slice(0, 200), x: event.clientX, y: event.clientY });
     }, true);
   });
+  const navigate = async selector => { await page.locator('#nav-toggle').click(); await page.locator(selector).click(); };
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/llm/status', route => route.fulfill({ json: { active: 'test', accounts: [] } }));
@@ -82,12 +83,12 @@ try {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: '.dd2l/ui-canvas-mobile.png', fullPage: true });
 
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
   assert.equal(await page.locator('#canvas-workspace').isVisible(), false);
   program = { title: 'Memory practice', answer: 'Practice retrieval.', html: '<h1>Memory practice</h1><p>What distinguishes working memory?</p><button data-action="reveal">Reveal explanation</button><div id="explanation"></div>',
     css: 'button{padding:12px}', js: 'if(event.action === "reveal") state.revealed=true; return {state,html:`<h1>Memory practice</h1><p>What distinguishes working memory?</p><button data-action="reveal">Reveal explanation</button><div id="explanation">${state.revealed ? "Working memory holds and manipulates information." : ""}</div>`};' };
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt) await page.locator('#new-chat').click();
+    if (attempt) await navigate('#new-chat');
     await send('Prepare me for the memory seminar with practice questions');
     assert.equal(requests.at(-1).canvas, null);
     assert.equal(await canvas().locator('#explanation').textContent(), '');
@@ -127,7 +128,7 @@ try {
   await send('Run the timeout fixture');
   await page.getByText('The generated workspace took too long to respond. Your last saved progress is retained.', { exact: true }).waitFor();
   assert.equal(await page.locator('#send').isEnabled(), true);
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
   assert.deepEqual(errors, []);
   console.log('Canvas checks passed: assignment, practice, planner, state preservation, verified sources, mobile, markup/worker isolation and timeout recovery.');
 } catch (error) {

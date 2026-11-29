@@ -13,6 +13,7 @@ let callbackServer;
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 832 }, reducedMotion: 'reduce' });
+  const navigate = async selector => { await page.locator('#nav-toggle').click(); await page.locator(selector).click(); };
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const gate = () => { let release; const promise = new Promise(resolve => { release = resolve; }); return { promise, release }; };
@@ -41,7 +42,9 @@ try {
   assert.equal(await page.locator('#widget-loading .dot-loader > span').count(), 25);
   waits.delete('/api/home'); home.release();
   await page.locator('#demo-badge').waitFor({ state: 'visible' });
-  const assets = await page.locator('img').evaluateAll(images => images.map(img => ({ loaded: img.complete && img.naturalWidth > 0,
+  await page.locator('#nav-toggle').press('Enter');
+  await page.locator('#navigation-menu:popover-open').waitFor();
+  const assets = await page.locator('#nav-toggle img, #navigation-menu img, #send img').evaluateAll(images => images.map(img => ({ loaded: img.complete && img.naturalWidth > 0,
     width: img.getBoundingClientRect().width, height: img.getBoundingClientRect().height })));
   assert.equal(assets.length, 7);
   assert.ok(assets.every(asset => asset.loaded && asset.width > 0 && asset.height > 0));
@@ -50,6 +53,13 @@ try {
   })));
   assert.equal(navIcons.length, 4);
   assert.ok(navIcons.every(icon => icon.src.endsWith('.svg') && icon.width === 16 && icon.height === 16));
+  const targets = await page.locator('#navigation-menu button').evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().toJSON()));
+  assert.equal(targets.length, 5);
+  assert.ok(targets.every((target, index) => target.width >= 44 && target.height >= 44 && (!index || target.top >= targets[index - 1].bottom)));
+  await page.locator('#new-chat').focus();
+  await page.keyboard.press('Escape');
+  await page.locator('#navigation-menu').waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'nav-toggle');
   const composer = await page.locator('.composer').boundingBox();
   assert.ok(composer.x > 60);
   assert.ok(composer.y < 200);
@@ -77,10 +87,15 @@ try {
   await page.locator('#prompt').fill('I am going to work on assignment 2');
   await page.locator('#prompt').press('Enter');
   await page.getByRole('heading', { name: 'Which assignment?', exact: true }).waitFor();
+  assert.ok(await page.locator('#assignment-heading').evaluate(heading => {
+    const box = heading.getBoundingClientRect();
+    return Math.abs(box.x + box.width / 2 - innerWidth / 2) <= 1 && box.top > innerHeight / 4;
+  }));
   assert.equal(await page.locator('#assignment-workspace .course-item').count(), 2);
   await page.locator('#assignment-workspace .course-item').filter({ hasText: 'ELEC 425' }).click();
   await page.getByRole('heading', { name: 'Assignment 2 · Filter design', exact: true }).waitFor();
   assert.equal(await page.locator('#course').inputValue(), '103');
+  assert.equal(await page.locator('#course option:checked').textContent(), 'ELEC 425');
   assert.equal(await page.locator('#results').isVisible(), false);
   assert.match(await page.locator('.assignment-overview').textContent(), /No submissions in the cached response/);
   assert.match(await page.locator('[data-category="rubric"]').textContent(), /Validation/);
@@ -95,6 +110,13 @@ try {
   assert.equal(await page.locator('.assignment-card').first().getAttribute('data-category'), 'rubric');
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.ok(await page.locator('#search-form').evaluate(form => {
+    const bounds = form.getBoundingClientRect();
+    const prompt = form.querySelector('#prompt').getBoundingClientRect();
+    const course = form.querySelector('#course').getBoundingClientRect();
+    const model = form.querySelector('#model').getBoundingClientRect();
+    return Math.abs(bounds.x + bounds.width / 2 - innerWidth / 2) <= 1 && prompt.right < course.left && course.right <= model.left;
+  }));
   await page.screenshot({ path: '.dd2l/ui-assignment-mobile.png', fullPage: true });
   await page.locator('#prompt').fill('Explain criterion three');
   await page.locator('#prompt').press('Enter');
@@ -103,7 +125,7 @@ try {
   await page.locator('#prompt').fill('assignment 99');
   await page.locator('#prompt').press('Enter');
   await page.getByRole('heading', { name: 'Assignment not found', exact: true }).waitFor();
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
   assert.equal(await page.locator('#assignment-workspace').isVisible(), false);
   await page.locator('#course').selectOption('');
   await page.setViewportSize({ width: 1280, height: 832 });
@@ -175,7 +197,7 @@ try {
   await page.locator('#widget-shortcuts .shortcut-link').filter({ hasText: 'Assignment 3' }).click();
   await page.getByRole('heading', { name: 'Assignment 3 · Recursion', exact: true }).waitFor();
   assert.match(await page.locator('#assignment-workspace').textContent(), /Implement and test recursive functions/);
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
   await page.screenshot({ path: '.dd2l/ui-customized.png' });
   const searching = gate(); waits.set('/api/search', searching);
   await page.locator('#prompt').fill('recursion');
@@ -192,11 +214,12 @@ try {
   assert.equal(await page.locator('.source a').count(), 0);
   await page.locator('#course').selectOption('102');
   await page.getByRole('heading', { name: 'No search results' }).waitFor();
+  assert.ok(await page.locator('#results-title').evaluate(heading => heading.getBoundingClientRect().top > innerHeight / 4));
   await page.locator('#empty-help summary').click();
   await page.locator('#empty-help[open] p').waitFor();
   assert.ok(await page.locator('#empty-help p').evaluate(element => element.getBoundingClientRect().left >= 0));
   const panelRead = gate(); waits.set('/api/courses', panelRead);
-  await page.locator('#courses-nav').click();
+  await navigate('#courses-nav');
   await page.locator('#panel-loading .dot-loader').waitFor();
   waits.delete('/api/courses'); panelRead.release();
   await page.locator('.course-item').last().click();
@@ -204,11 +227,11 @@ try {
   assert.match(await page.locator('#result-list').textContent(), /Memory/);
   assert.doesNotMatch(await page.locator('#result-list').textContent(), /Recursion/);
   await page.screenshot({ path: '.dd2l/ui-results.png' });
-  await page.locator('#settings-nav').click();
+  await navigate('#settings-nav');
   await page.getByText('Demo mode · fictional sample coursework.', { exact: false }).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#panel').isVisible(), false);
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
   assert.equal(await page.locator('#results').isVisible(), false);
   assert.equal(await page.locator('#prompt').inputValue(), '');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -343,7 +366,7 @@ try {
   await page.locator('#result-list .source').first().waitFor();
   assert.equal(aiCalls, 4);
   assert.equal(await page.locator('#model-sharing').isVisible(), false);
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
   await page.screenshot({ path: '.dd2l/ui-local-search-mobile.png' });
   let workspaceCalls = 0;
   const taskSource = { id: 'memory-source', title: 'Memory and retrieval', category: 'content', courseName: 'PSYC 100',
@@ -401,7 +424,7 @@ try {
   assert.equal(workspaceCalls, 3);
   assert.equal(await page.locator('#assignment-workspace').isVisible(), true);
   assert.equal(await page.locator('#ai-answer').isVisible(), false);
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
   const assignmentChoice = { id: '202', course: '103', title: 'Assignment 2 · Filter design', courseName: 'ELEC 425' };
   await page.route('**/api/llm/answer', route => {
     const { assignment } = route.request().postDataJSON();
@@ -420,9 +443,9 @@ try {
   assert.equal(choiceRequest.postDataJSON().assignment, '202');
   assert.equal(choiceRequest.postDataJSON().course, '103');
   await page.getByRole('heading', { name: 'What would you like to work on first?' }).waitFor();
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator('#settings-nav').click();
+  await navigate('#settings-nav');
   await page.getByRole('button', { name: 'Continue with ChatGPT', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Sign out of active ChatGPT account' }).waitFor();
   const accountChange = gate();

@@ -94,10 +94,7 @@ async function refreshSavedWork() {
           catalogueCount: data.sources.length, total: data.sources.length, sections: [{ title: 'Sources', purpose: 'Accessible coursework for this saved workspace.',
             sources: data.sources.map(source => ({ ...source, text: source.excerpt })) }] }, status.demo);
         canvas.render(fresh.program, data.sources, fresh.state, fresh.program);
-        $('canvas-title').textContent = fresh.program.title; $('canvas-workspace').hidden = false;
-        $('assignment-workspace').hidden = true; $('results').hidden = true;
-        $('canvas-sources').disabled = false; $('canvas-sources').setAttribute('aria-expanded', 'false');
-        showResultsMode(); $('canvas-title').focus(); notice();
+        showCanvas(fresh.program); notice();
       } catch (error) { if (error.name !== 'AbortError') notice(error.message); }
     });
     const download = element('button', 'Export draft'); download.type = 'button';
@@ -249,12 +246,7 @@ async function askAI() {
         draftRecord.context = { goal: taskContext.goal, sourceIds: [...new Set([...taskContext.sourceIds, ...componentSourceIds(program)])] };
         draftRecord.course = $('course').value;
       }
-      $('canvas-title').textContent = program.title;
-      $('canvas-workspace').hidden = false;
-      $('assignment-workspace').hidden = true;
-      $('canvas-sources').setAttribute('aria-expanded', 'false');
-      $('canvas-sources').disabled = false;
-      $('canvas-title').focus();
+      showCanvas(program);
       return;
     }
     $('answer-text').textContent = data.answer;
@@ -299,6 +291,35 @@ function showResultsMode(active = true) {
   else workspace.prepend(home);
 }
 
+function showCanvas(program) {
+  const target = $('canvas-workspace');
+  const readingOnly = program.sections?.every(section => section.type === 'reading');
+  target.dataset.view = readingOnly ? 'answer' : program.sections ? 'workspace' : 'tool';
+  target.classList.toggle('centered-output', readingOnly || !program.sections);
+  $('canvas-title').textContent = program.title;
+  target.hidden = false;
+  $('assignment-workspace').hidden = $('results').hidden = true;
+  $('canvas-sources').disabled = false;
+  $('canvas-sources').setAttribute('aria-expanded', 'false');
+  showResultsMode();
+  $('canvas-title').focus();
+}
+
+function courseOptions(courses) {
+  const codes = courses.map(({ name, id }) => {
+    const match = name.match(/\b([A-Z]{2,10})[\s-]*(\d{3,4}[A-Z]?)\b/);
+    return match ? `${match[1]} ${match[2]}` : `Course ${id}`;
+  });
+  const duplicates = new Set(codes.filter((code, index) => codes.indexOf(code) !== index));
+  return courses.map(({ id, name }, index) => {
+    const option = new Option(codes[index], id);
+    option.title = name;
+    if (!duplicates.has(codes[index])) return option;
+    const group = element('optgroup'); group.label = name; group.append(option);
+    return group;
+  });
+}
+
 function date(value) {
   const stamp = new Date(value);
   return value && !Number.isNaN(stamp.valueOf()) ? stamp.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Unknown';
@@ -315,7 +336,7 @@ async function load() {
     }
     await refreshSavedWork().catch(error => notice(error.message));
     const selected = $('course').value;
-    $('course').replaceChildren(new Option('All courses', ''), ...courses.map(course => new Option(course.name, course.id)));
+    $('course').replaceChildren(new Option('All courses', ''), ...courseOptions(courses));
     if (courses.some(course => course.id === selected)) $('course').value = selected;
     $('demo-badge').hidden = !status.demo;
     if (!courses.length) notice('No cached courses yet. If setup or start is running, collection is in progress. Otherwise run npx @ivanbard/dd2l setup (npm run setup from source).');
@@ -375,6 +396,7 @@ async function search(browse = false) {
     }
     showResultsMode();
     $('results').hidden = false;
+    $('results').classList.toggle('centered-output', !data.total);
     $('results-title').textContent = !data.total ? 'No search results' : browse ? 'Course materials' : 'Search results';
     $('result-count').textContent = data.total ? `${Math.min(30, data.total)} of ${data.total} sources` : '';
     $('empty-help').hidden = !!data.total;
@@ -485,6 +507,9 @@ async function showStatus() {
 }
 
 $('prompt').addEventListener('input', clearAnswer);
+$('navigation-menu').addEventListener('click', event => {
+  if (event.target.closest('button')) $('navigation-menu').hidePopover();
+}, { capture: true });
 $('model').addEventListener('change', () => { clearAnswer(); notice(); });
 $('search-form').addEventListener('submit', event => { event.preventDefault(); if ($('model').value) askAI(); else search(); });
 $('course').addEventListener('change', () => { const browsing = !$('results').hidden || !$('assignment-workspace').hidden || !$('busy').hidden; clearAnswer(); showAssignment(null); if (browsing && !$('model').value) search(!$('prompt').value.trim()); });

@@ -15,6 +15,7 @@ try {
   browser = await chromium.launch({ channel: 'chrome', headless: true });
   const context = await browser.newContext({ viewport: { width: 1400, height: 1000 }, reducedMotion: 'reduce', acceptDownloads: true });
   page = await context.newPage();
+  const navigate = async selector => { await page.locator('#nav-toggle').click(); await page.locator(selector).click(); };
   const errors = [], external = [], requests = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => { if (!request.url().startsWith(origin) && !request.url().startsWith('blob:')) external.push(request.url()); });
@@ -120,7 +121,7 @@ try {
   }, record);
   assert.deepEqual(concurrent, ['fulfilled', 'rejected']);
   await page.route('**/api/workspace-sources?**', route => route.fulfill({ status: 404, json: { error: 'Access revoked. Export your draft from Saved work.' } }));
-  await page.getByRole('button', { name: 'New search', exact: true }).click();
+  await navigate('#new-chat');
   await page.locator('#saved-work-list').getByRole('button', { name: program.title, exact: true }).click();
   await page.getByText('Access revoked. Export your draft from Saved work.', { exact: true }).waitFor();
   assert.equal(await page.locator('.generated-components').count(), 0);
@@ -152,7 +153,7 @@ try {
   }, scope);
   await frame().getByRole('textbox', { name: 'Assignment draft' }).fill('Unsaved text must remain exportable after leaving the workspace.');
   await frame().getByRole('status').filter({ hasText: 'Not saved.' }).waitFor();
-  await page.getByRole('button', { name: 'New search', exact: true }).click();
+  await navigate('#new-chat');
   const recovery = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export unsaved draft', exact: true }).click();
   assert.match(await readFile(await (await recovery).path(), 'utf8'), /Unsaved text must remain exportable/);
