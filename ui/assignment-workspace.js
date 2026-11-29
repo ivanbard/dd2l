@@ -8,7 +8,9 @@ const date = value => value ? new Date(value).toLocaleString([], { dateStyle: 'm
 const labels = { missing: 'Not retrieved', inaccessible: 'Inaccessible', not_configured: 'Not configured', stale: 'Stale cache', available: 'Cached' };
 
 export function externalLink(url, label) {
-  const link = element('a', '↗', 'external-link');
+  const link = element('a', undefined, 'external-link');
+  const icon = element('img'); icon.src = '/assets/external-link.svg'; icon.alt = ''; icon.width = icon.height = 14;
+  link.append(icon);
   link.href = url;
   link.title = label;
   link.setAttribute('aria-label', `${label} (opens in a new tab)`);

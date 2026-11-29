@@ -6,6 +6,7 @@ import { join } from 'node:path';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const result = await build({ absWorkingDir: root, entryPoints: ['frontend/workspace.jsx'], outfile: 'ui/assets/workspace.js',
   bundle: true, minify: true, metafile: true, format: 'iife', target: 'es2022', jsx: 'automatic',
+  loader: { '.svg': 'dataurl' },
   define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'eof' });
 const packages = new Set();
 for (const input of Object.keys(result.metafile.inputs)) {

@@ -165,6 +165,11 @@ try {
           break;
         case '04-empty-search': {
           result.checks.explicitEmptyState = data.total === 0 && await page.getByRole('heading', { name: 'No search results' }).isVisible();
+          await at('#nav-toggle').click();
+          result.checks.floatingNavigation = await at('#navigation-menu:popover-open').isVisible();
+          await see('menu', mobile);
+          await page.keyboard.press('Escape');
+          await at('#navigation-menu').waitFor({ state: 'hidden' });
           await at('#empty-help summary').click();
           await see('help', mobile);
           const recovered = await send('retrieval');
@@ -216,6 +221,11 @@ try {
               const priorDate = result.requests.at(-1).previousState?.values[schedule.id];
               result.checks.plannedDatePreserved = await frame.getByText(priorDate || 'Choose a date', { exact: true }).filter({ visible: true }).isVisible();
               await see('work-date', desktop, frame.locator(`#section-${schedule.id}`).locator('..'));
+              const help = frame.locator('.schedule-help:visible summary');
+              result.checks.inlineDateHelp = await help.evaluate(summary => summary.querySelector('img').getBoundingClientRect().width === parseFloat(getComputedStyle(summary).fontSize));
+              await help.click();
+              await see('work-date-help', desktop, frame.locator('.schedule-help[open]:visible'));
+              await help.click();
               await page.setViewportSize(mobile);
               const date = frame.getByLabel('Planned work date', { exact: true });
               await date.click();
@@ -268,6 +278,7 @@ try {
           result.checks.twoQuestions = practice?.questions.length === 2;
           if (!practice) break;
           await switchTab(practice.title);
+          result.checks.inlinePracticeCitation = await frame.locator('.practice-question .source-cite img').filter({ visible: true }).count() === 2;
           const button = frame.getByRole('button', { name: 'Check answer' }).first();
           result.checks.checkDisabledUntilAnswer = await button.isDisabled();
           await frame.getByRole('radio').nth(practice.questions[0].answer).check();

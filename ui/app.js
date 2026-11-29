@@ -307,7 +307,7 @@ function showCanvas(program) {
 
 function courseOptions(courses) {
   const codes = courses.map(({ name, id }) => {
-    const match = name.match(/\b([A-Z]{2,10})[\s-]*(\d{3,4}[A-Z]?)\b/);
+    const match = String(name).match(/\b([A-Z]{2,10})[\s-]*(\d{3,4}[A-Z]?)\b/);
     return match ? `${match[1]} ${match[2]}` : `Course ${id}`;
   });
   const duplicates = new Set(codes.filter((code, index) => codes.indexOf(code) !== index));

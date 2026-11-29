@@ -3,6 +3,8 @@ import { MantineProvider, createTheme, Button, Checkbox, Progress, Tabs, Textare
 import { DatePickerInput } from '@mantine/dates';
 import { WorkspaceProse } from './workspace-prose.jsx';
 import { DraftEditor } from './draft-editor.jsx';
+import sourceIcon from '../ui/assets/file-text.svg';
+import helpIcon from '../ui/assets/circle-help.svg';
 import '@mantine/core/styles.css';
 import '@mantine/dates/styles.css';
 import './workspace.css';
@@ -13,7 +15,7 @@ export function WorkspaceView({ plan, state, action, source, sources = [], saveS
   const cite = (id, key = id) => {
     const record = sources.find(item => item.id === id);
     const title = record ? `Read source: ${record.title}${record.stale ? ' (stale cache)' : ''}` : 'Read source';
-    return <button key={key} className="source-cite" type="button" onClick={() => source(id)} aria-label={title} title={title}>↗</button>;
+    return <button key={key} className="source-cite" type="button" onClick={() => source(id)} aria-label={title} title={title}><img src={sourceIcon} width="14" height="14" alt="" /></button>;
   };
   const ids = new Set(sources.map(record => record.id));
   const prose = text => <WorkspaceProse text={text} ids={ids} cite={cite} />;
@@ -30,8 +32,8 @@ export function WorkspaceView({ plan, state, action, source, sources = [], saveS
     </Stack>}
     {section.type === 'schedule' && <Stack gap="xs"><DatePickerInput label="Planned work date" placeholder="Choose a date" name={section.id}
       value={state.values[section.id] || null} onChange={date => value(section.id, date || '')} clearable valueFormat="YYYY-MM-DD" />
-      <div className="schedule-help"><span>Personal plan</span><details><summary aria-label="About the planned work date" title="This date does not change your assignment deadline.">?</summary>
-        <p>This date does not change your assignment deadline.</p></details></div></Stack>}
+      <details className="schedule-help"><summary title="This date does not change your assignment deadline.">
+        Personal plan <img src={helpIcon} alt="" /></summary><p>This date does not change your assignment deadline.</p></details></Stack>}
     {section.type === 'notes' && <Textarea aria-label={section.title} name={section.id} placeholder={section.placeholder} minRows={4} autosize maxLength={4000}
       value={state.values[section.id]} onChange={event => value(section.id, event.currentTarget.value)} />}
     {section.type === 'rubric' && <Table className="workspace-rubric" aria-labelledby={`section-${section.id}`} verticalSpacing="xs" horizontalSpacing="xs">
@@ -39,10 +41,12 @@ export function WorkspaceView({ plan, state, action, source, sources = [], saveS
       <Table.Tbody>{section.rows.map((row, index) => <Table.Tr key={index}><Table.Th scope="row">{row.criterion}</Table.Th><Table.Td>{row.points}</Table.Td>
         <Table.Td>{row.description} {cite(row.sourceId)}</Table.Td></Table.Tr>)}</Table.Tbody></Table>}
     {section.type === 'practice' && <Stack gap="md">{!/^generated practice\b/i.test(section.title) && <Text size="sm" c="dimmed">Generated practice</Text>}
-      {section.questions.map(question => <Stack key={question.id} gap="xs"><Radio.Group name={question.id} label={question.prompt}
+      {section.questions.map(question => <Stack key={question.id} gap="xs">
+        <div className="practice-question"><span id={`question-${question.id}`}>{question.prompt}</span> {cite(question.sourceId)}</div>
+        <Radio.Group name={question.id} aria-labelledby={`question-${question.id}`}
         value={state.values[question.id] === null ? '' : String(state.values[question.id])} onChange={answer => value(question.id, Number(answer))}>
         <Stack gap="sm" mt="sm">{question.choices.map((choice, index) => <Radio key={index} value={String(index)} label={choice} />)}</Stack></Radio.Group>
-        <Group gap="xs"><Button size="compact-sm" disabled={state.values[question.id] === null} onClick={() => action({ type: 'reveal', id: question.id })}>Check answer</Button>{cite(question.sourceId)}</Group>
+        <Group><Button size="compact-sm" disabled={state.values[question.id] === null} onClick={() => action({ type: 'reveal', id: question.id })}>Check answer</Button></Group>
         {state.revealed[question.id] && <Alert role="status" color={state.values[question.id] === question.answer ? 'teal' : 'yellow'}>
           <strong>{state.values[question.id] === question.answer ? 'Correct.' : 'Try again.'}</strong> {prose(question.explanation)}</Alert>}
       </Stack>)}

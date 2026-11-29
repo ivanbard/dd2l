@@ -7,19 +7,20 @@ body { margin: 0; overflow-wrap: anywhere; }
 .working-layout[data-layout="columns"] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
 .draft-editor { margin-top: 16px; border-top: 1px solid #ffffff20; padding-top: 12px; }
 [data-layout="columns"] > .draft-editor { margin-top: 0; padding-top: 0; border-top: 0; }
-.requirement-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 0; }
+.requirement-row { display: flex; align-items: center; gap: 4px; padding: 3px 0; }
 .requirement-row label { line-height: 1.45; }
-.source-cite { display: inline-grid; place-items: center; min-width: 27px; min-height: 26px; color: #a7d7e5; background: none; border: 0; border-radius: 4px; vertical-align: middle; cursor: pointer; }
+.source-cite { display: inline-grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; padding: 0; background: none; border: 0; border-radius: 4px; vertical-align: middle; cursor: pointer; }
 .source-cite:hover { background: #ffffff16; }
+.practice-question { font-size: 14px; font-weight: 600; }
 .workspace-prose { font-size: 14px; line-height: 1.6; }
 .workspace-prose :is(p, ul, ol) { margin: 0 0 6px; }
 .workspace-prose :is(ul, ol) { padding-inline-start: 22px; }
 .workspace-prose li { padding-block: 2px; }
 .workspace-rubric :is(th, td) { vertical-align: top; }
 .workspace-rubric :is(th, td):nth-child(2) { width: 1%; min-width: 3.4em; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.schedule-help { display: flex; align-items: center; gap: 8px; color: #bdc1c1; font-size: 13px; }
-.schedule-help details { position: relative; }
-.schedule-help summary { list-style: none; border: 1px solid #858585; border-radius: 100%; width: 22px; height: 22px; display: grid; place-items: center; cursor: pointer; }
+.schedule-help { color: #bdc1c1; font-size: 13px; }
+.schedule-help summary { list-style: none; display: inline-flex; align-items: center; gap: 4px; min-height: 24px; cursor: pointer; }
+.schedule-help summary img { display: block; width: 1em; height: 1em; }
 .schedule-help summary::-webkit-details-marker { display: none; }
 .schedule-help p { margin: 6px 0; }
 .draft-editor > summary { font-weight: 650; cursor: pointer; }

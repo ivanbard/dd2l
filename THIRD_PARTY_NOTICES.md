@@ -5,7 +5,7 @@ runtime dependencies. `npm run build:ui` retains the original license notices in
 `ui/assets/workspace-LICENSE.txt` alongside the compiled local JavaScript and CSS.
 No runtime CDN is used. The build uses esbuild; its source is a development dependency.
 
-The four sidebar action icons are from [Lucide](https://lucide.dev), version 0.468.0 (square-pen, search, book-open, settings), with their stroke color set to match the UI. The upstream ISC license notice is retained in [ui/assets/LUCIDE-LICENSE.txt](ui/assets/LUCIDE-LICENSE.txt). The SVGs are bundled locally; no icon runtime or external requests are required.
+Navigation and workspace icons come from [Lucide](https://lucide.dev) 0.468.0 (square-pen, search, book-open, settings, circle-help, external-link, file-text and rotate-ccw). Stroke colors match the UI and the question mark is enlarged for smaller sizes. The [Lucide ISC license notice](ui/assets/LUCIDE-LICENSE.txt) covers the locally bundled SVGs.
 
 # Dot-matrix loading indicator
 
