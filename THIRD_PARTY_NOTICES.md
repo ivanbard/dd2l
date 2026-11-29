@@ -10,9 +10,9 @@ Navigation and workspace icons come from [Lucide](https://lucide.dev) 0.468.0 (s
 # UI fonts
 
 dd2l bundles Adobe's [Source Sans 3 v3.052R](https://github.com/adobe-fonts/source-sans/releases/tag/3.052R)
-and [Source Serif 4 v4.005R](https://github.com/adobe-fonts/source-serif/releases/tag/4.005R)
+and [Manrope Semibold](https://github.com/googlefonts/manrope/tree/6f81ebecdf65e4463b798cc07b16a4f8d5216917)
 under the SIL Open Font License 1.1. The original notices are included for
-[Source Sans 3](ui/assets/source-sans-3-OFL.txt) and [Source Serif 4](ui/assets/source-serif-4-OFL.txt).
+[Source Sans 3](ui/assets/source-sans-3-OFL.txt) and [Manrope](ui/assets/manrope-OFL.txt).
 
 # Dot-matrix loading indicator
 
