@@ -35,7 +35,12 @@ try {
   });
   await page.goto(origin);
   await page.locator('#model option[value="model"]').waitFor({ state: 'attached' });
-  const send = async text => { await page.locator('#prompt').fill(text); await page.locator('#prompt').press('Enter'); await page.locator('.generated-components[data-ready="true"]').waitFor(); };
+  const send = async text => {
+    const nextFrame = page.getByTitle(program.title, { exact: true }).and(page.locator('.generated-components[data-ready="true"]'));
+    await page.locator('#prompt').fill(text);
+    await page.locator('#prompt').press('Enter');
+    await nextFrame.waitFor();
+  };
   await send('Help me finish the filter report');
   const frame = () => page.frameLocator('.generated-components');
   await frame().locator('li strong').getByText('Check the requirements', { exact: true }).waitFor();
