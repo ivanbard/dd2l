@@ -194,6 +194,7 @@ try {
   await page.getByRole('heading', { name: 'No search results' }).waitFor();
   await page.locator('#empty-help summary').click();
   await page.locator('#empty-help[open] p').waitFor();
+  assert.ok(await page.locator('#empty-help p').evaluate(element => element.getBoundingClientRect().left >= 0));
   const panelRead = gate(); waits.set('/api/courses', panelRead);
   await page.locator('#courses-nav').click();
   await page.locator('#panel-loading .dot-loader').waitFor();
@@ -400,6 +401,25 @@ try {
   assert.equal(workspaceCalls, 3);
   assert.equal(await page.locator('#assignment-workspace').isVisible(), true);
   assert.equal(await page.locator('#ai-answer').isVisible(), false);
+  await page.locator('#new-chat').click();
+  const assignmentChoice = { id: '202', course: '103', title: 'Assignment 2 · Filter design', courseName: 'ELEC 425' };
+  await page.route('**/api/llm/answer', route => {
+    const { assignment } = route.request().postDataJSON();
+    return route.fulfill({ json: { workspace: { ...adaptiveWorkspace,
+      question: assignment ? 'What would you like to work on first?' : 'Which Assignment 2?',
+      choices: assignment ? [] : [assignmentChoice, { id: '203', course: '102', title: 'Assignment 2 · Memory journal', courseName: 'PSYC 100' }] }, sources: [] } });
+  });
+  await page.locator('#prompt').fill('Help with assignment 2');
+  await page.locator('#prompt').press('Enter');
+  await page.getByRole('heading', { name: 'Which assignment?', exact: true }).waitFor();
+  assert.equal(await page.locator('#assignment-workspace .assignment-card').count(), 0);
+  const [choiceRequest] = await Promise.all([
+    page.waitForRequest(request => request.url().endsWith('/api/llm/answer')),
+    page.getByRole('button', { name: /Filter design/ }).press('Enter'),
+  ]);
+  assert.equal(choiceRequest.postDataJSON().assignment, '202');
+  assert.equal(choiceRequest.postDataJSON().course, '103');
+  await page.getByRole('heading', { name: 'What would you like to work on first?' }).waitFor();
   await page.locator('#new-chat').click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#settings-nav').click();

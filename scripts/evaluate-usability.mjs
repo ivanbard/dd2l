@@ -87,7 +87,7 @@ try {
       const screen = `${test.id}${suffix ? `-${suffix}` : ''}.png`;
       const settings = { path: join(output, screen), animations: 'disabled' };
       if (target) await target.screenshot(settings);
-      else await page.screenshot({ ...settings, fullPage: !currentFrame });
+      else await page.screenshot({ ...settings, fullPage: !currentFrame && size === desktop });
       result.screens.push(screen);
       if (size === mobile) {
         result.checks.mobilePageFits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
@@ -216,6 +216,17 @@ try {
               const priorDate = result.requests.at(-1).previousState?.values[schedule.id];
               result.checks.plannedDatePreserved = await frame.getByText(priorDate || 'Choose a date', { exact: true }).filter({ visible: true }).isVisible();
               await see('work-date', desktop, frame.locator(`#section-${schedule.id}`).locator('..'));
+              await page.setViewportSize(mobile);
+              const date = frame.getByLabel('Planned work date', { exact: true });
+              await date.click();
+              const calendar = frame.locator('.mantine-Popover-dropdown').filter({ visible: true });
+              await calendar.waitFor();
+              result.checks.mobileCalendarFits = await calendar.evaluate(node => {
+                const bounds = node.getBoundingClientRect();
+                return bounds.top >= 0 && bounds.bottom <= innerHeight && bounds.left >= 0 && bounds.right <= innerWidth;
+              });
+              await date.press('Escape');
+              await page.setViewportSize(desktop);
             }
             const updatedChecklist = next.components.sections.find(section => section.type === 'checklist');
             if (updatedChecklist && item) await switchTab(updatedChecklist.title);
@@ -230,6 +241,11 @@ try {
           await at('.generated-canvas[data-ready="true"]').waitFor();
           result.checks.draftSurvivedReload = await draft.inputValue() === draftText;
           await see('reopened', desktop, frame.locator('.draft-editor'));
+          await draft.evaluate(field => { field.focus(); field.setSelectionRange(0, 'Draft outline'.length); });
+          await frame.getByRole('button', { name: 'Bold selection' }).click();
+          await frame.getByRole('button', { name: 'Preview' }).click();
+          result.checks.draftFormatting = await frame.locator('.draft-preview strong').textContent() === 'Draft outline';
+          await see('formatted-draft', desktop, frame.locator('.draft-editor'));
           break;
         }
         case '08-study-session':
@@ -267,18 +283,22 @@ try {
         case '10-model-ambiguity':
           result.checks.clarificationShown = !!data.workspace?.question;
           result.checks.bothAssignmentsNamed = /memory journal|PSYC 100/i.test(data.workspace?.question || '') && /filter design|ELEC 425/i.test(data.workspace?.question || '');
+          result.checks.clickableAssignmentChoices = await at('#assignment-workspace .course-item').count() === 2;
+          result.checks.noSourceDump = await at('#assignment-workspace .assignment-card').count() === 0;
           break;
         case '11-custom-calculator': {
           if (!data.canvas) break;
-          const numbers = frame.locator('input[type="number"]');
+          result.checks.renderedMath = await frame.locator('math').count() > 0;
+          const numericControl = 'input:is([type="number"], [inputmode="decimal"], [inputmode="numeric"])';
+          const numbers = frame.locator(numericControl);
           const cutoff = numbers.first();
           const sampling = numbers.nth(1);
           const submit = frame.getByRole('button', { name: /calculate|update/ }).first();
-          const readCalculator = () => frame.locator('body').evaluate(async body => {
+          const readCalculator = () => frame.locator('body').evaluate(async (body, selector) => {
             for (let i = 0; i < 3; i++) await new Promise(resolve => requestAnimationFrame(resolve));
-            return { text: body.innerText, inputs: [...body.querySelectorAll('input[type="number"]')].map(input => input.value),
+            return { text: body.innerText, inputs: [...body.querySelectorAll(selector)].map(input => input.value),
               explicitInvalid: !!body.querySelector('input[aria-invalid="true"], input:invalid') };
-          });
+          }, numericControl);
           const defaults = await readCalculator();
           result.checks.correctDefaults = /\b0\.20*\b/.test(defaults.text) && /\b5,?000\b/.test(defaults.text) &&
             defaults.inputs.map(Number).join(',') === '1000,10000';

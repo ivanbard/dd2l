@@ -1,7 +1,7 @@
 import React from 'react';
 
 const sourceId = /(?<![\w-])[\w-]{24}(?![\w-])/g;
-const inline = /\[[^\]\n]+\]\([^\n)]+\)|\[[^\]\n]*[\w-]{24}[^\]\n]*\]|\([^()\n]*[\w-]{24}[^()\n]*\)|\*\*[^*\n]+\*\*|__[^_\n]+__|\+\+[^+\n]+\+\+|==[^=\n]+==|\*[^*\n]+\*|`[^`\n]+`/g;
+const inline = /\[[^\]\n]+\]\([^\n)]+\)|\[[^\]\n]*[\w-]{24}[^\]\n]*\]|\([^()\n]*[\w-]{24}[^()\n]*\)|\*\*[^*\n]+\*\*|__[^_\n]+__|\+\+[^+\n]+\+\+|==[^=\n]+==|\*[^*\n]+\*|`[^`\n]+`|(?<![\w-])[\w-]{24}(?![\w-])/g;
 
 function inlineText(text, ids, cite) {
   const children = [];
@@ -10,7 +10,7 @@ function inlineText(text, ids, cite) {
     children.push(text.slice(index, start));
     index = start + match.length;
     const refs = [...new Set(match.match(sourceId)?.filter(id => ids.has(id)))];
-    if (refs.length && /^[[(\x60]/.test(match)) children.push(...refs.map(id => cite(id, `${start}-${id}`)));
+    if (refs.length && (ids.has(match) || /^[[(\x60]/.test(match))) children.push(...refs.map(id => cite(id, `${start}-${id}`)));
     else if (match.startsWith('**') || match.startsWith('__')) children.push(<strong key={start}>{match.slice(2, -2)}</strong>);
     else if (match.startsWith('++')) children.push(<u key={start}>{match.slice(2, -2)}</u>);
     else if (match.startsWith('==')) children.push(<mark key={start}>{match.slice(2, -2)}</mark>);

@@ -294,6 +294,7 @@ function showResultsMode(active = true) {
   const workspace = $('workspace');
   if (workspace.classList.contains('has-results') === active) return;
   workspace.classList.toggle('has-results', active);
+  $('saved-work').open = !active;
   if (active) workspace.append(home);
   else workspace.prepend(home);
 }

@@ -44,15 +44,15 @@ export function renderAssignmentWorkspace(target, workspace, demo, choose) {
   target.replaceChildren();
   target.hidden = !workspace;
   if (!workspace) return;
-  const heading = element('h2', workspace.kind === 'task' ? (workspace.question || workspace.title) :
+  const heading = element('h2', workspace.kind === 'task' ? (workspace.choices?.length ? 'Which assignment?' : workspace.question || workspace.title) :
     workspace.status === 'resolved' ? workspace.title : workspace.status === 'choose' ? 'Which assignment?' : 'Assignment not found');
   heading.id = 'assignment-heading';
   heading.tabIndex = -1;
+  if (workspace.kind === 'task' && workspace.question && !workspace.choices?.length) heading.className = 'clarifying-message';
   target.append(heading);
   if (workspace.kind === 'task') {
     if (workspace.question) {
       if (workspace.choices?.length) appendChoices(target, workspace.choices, choose);
-      else if (!workspace.context.sourceIds.length && workspace.research?.some(item => item.outcome === 'needs_login')) target.append(element('p', workspace.goal));
     } else renderTask(target, workspace, demo);
     return;
   }
@@ -80,7 +80,7 @@ export function renderAssignmentWorkspace(target, workspace, demo, choose) {
     if (record.rows?.length) card.append(rubricTable(record.rows, record.title));
     else if (record.text) {
       const details = element('details');
-      details.open = ['instructions', 'rubric'].includes(record.category);
+      details.open = record.category === 'instructions';
       details.append(element('summary', 'Read source'), element('p', record.text, 'assignment-text'));
       card.append(details);
     } else card.append(element('p', record.status === 'available' ? 'No text in the cached response.' : labels[record.status]));
@@ -116,7 +116,7 @@ function renderTask(target, workspace, demo) {
     group.append(element('h3', section.title), element('p', section.purpose, 'retrieval-note'));
     const grid = element('div', undefined, 'assignment-grid');
     for (const source of section.sources) {
-      const card = element('article', undefined, 'widget assignment-card');
+      const card = element('article', undefined, 'assignment-card');
       card.dataset.category = source.category;
       const citation = workspace.context.sourceIds.indexOf(source.id) + 1;
       if (citation && !target.querySelector(`#answer-source-${citation}`)) {

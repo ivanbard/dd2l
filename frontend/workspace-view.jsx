@@ -21,7 +21,7 @@ export function WorkspaceView({ plan, state, action, source, sources = [], saveS
   const separate = plan.sections.some(section => ['checklist', 'rubric', 'schedule'].includes(section.type));
   const content = section => <section className="workspace-section" aria-labelledby={`section-${section.id}`} key={section.id}>
     <Title order={2} id={`section-${section.id}`} size="h4" mb="xs" className={tabbed ? 'sr-only' : undefined}>{section.title}</Title>
-    {section.type === 'reading' && <Stack gap={4}>{prose(section.text)}<Group gap={4}>{section.sourceIds.map(id => cite(id))}</Group></Stack>}
+    {section.type === 'reading' && <Stack gap={4}>{prose(section.text)}<Group gap={4}>{section.sourceIds.filter(id => !section.text.includes(id)).map(id => cite(id))}</Group></Stack>}
     {section.type === 'checklist' && <Stack gap={6}>
       <Text size="sm" c="dimmed" role="status">{section.items.filter(item => state.values[item.id]).length} of {section.items.length} complete</Text>
       <Progress size="xs" value={section.items.filter(item => state.values[item.id]).length / section.items.length * 100} aria-label={`${section.title} progress`} />
@@ -32,7 +32,7 @@ export function WorkspaceView({ plan, state, action, source, sources = [], saveS
       value={state.values[section.id] || null} onChange={date => value(section.id, date || '')} clearable valueFormat="YYYY-MM-DD" />
       <div className="schedule-help"><span>Personal plan</span><details><summary aria-label="About the planned work date" title="This date does not change your assignment deadline.">?</summary>
         <p>This date does not change your assignment deadline.</p></details></div></Stack>}
-    {section.type === 'notes' && <Textarea label={section.title} name={section.id} placeholder={section.placeholder} minRows={4} autosize maxLength={4000}
+    {section.type === 'notes' && <Textarea aria-label={section.title} name={section.id} placeholder={section.placeholder} minRows={4} autosize maxLength={4000}
       value={state.values[section.id]} onChange={event => value(section.id, event.currentTarget.value)} />}
     {section.type === 'rubric' && <Table className="workspace-rubric" aria-labelledby={`section-${section.id}`} verticalSpacing="xs" horizontalSpacing="xs">
       <Table.Thead><Table.Tr><Table.Th scope="col">Criterion</Table.Th><Table.Th scope="col">Points</Table.Th><Table.Th scope="col">Requirement</Table.Th></Table.Tr></Table.Thead>

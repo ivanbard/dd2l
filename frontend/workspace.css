@@ -16,7 +16,7 @@ body { margin: 0; overflow-wrap: anywhere; }
 .workspace-prose :is(ul, ol) { padding-inline-start: 22px; }
 .workspace-prose li { padding-block: 2px; }
 .workspace-rubric :is(th, td) { vertical-align: top; }
-.workspace-rubric :is(th, td):nth-child(2) { width: 1%; text-align: right; font-variant-numeric: tabular-nums; }
+.workspace-rubric :is(th, td):nth-child(2) { width: 1%; min-width: 3.4em; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .schedule-help { display: flex; align-items: center; gap: 8px; color: #bdc1c1; font-size: 13px; }
 .schedule-help details { position: relative; }
 .schedule-help summary { list-style: none; border: 1px solid #858585; border-radius: 100%; width: 22px; height: 22px; display: grid; place-items: center; cursor: pointer; }
