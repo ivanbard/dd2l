@@ -67,11 +67,6 @@ school session and coursework cache.
 
 ## Run
 
-For the isolated daisyUI/Mantine workspace experiment, see the
-[design-system comparison](experiments/design-systems/README.md). From a checkout,
-run `npm run compare:install`, then `npm run compare` to open both renderers locally.
-This experiment does not change the published app.
-
 Requires Windows, Node.js 24 or newer, and Google Chrome. This repository includes
 an npm CLI; the commands below work once the package is published to npm:
 

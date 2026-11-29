@@ -9,7 +9,8 @@ import '@mantine/core/styles.css';
 import '@mantine/dates/styles.css';
 import './workspace.css';
 
-const theme = createTheme({ primaryColor: 'teal', fontFamily: 'Segoe UI, system-ui, sans-serif', defaultRadius: 'sm', respectReducedMotion: true });
+const theme = createTheme({ primaryColor: 'teal', fontFamily: 'var(--app-font-sans)',
+  headings: { fontFamily: 'var(--app-font-serif)', fontWeight: '600' }, defaultRadius: 'sm', respectReducedMotion: true });
 export function WorkspaceView({ plan, state, action, source, sources = [], saveStatus = '', exportDraft }) {
   const value = (id, next) => action({ type: 'value', id, value: next });
   const cite = (id, key = id) => {

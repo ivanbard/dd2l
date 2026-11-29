@@ -3,7 +3,7 @@ import { chromium } from 'playwright-core';
 import { mkdir } from 'node:fs/promises';
 import { readFile } from 'node:fs/promises';
 import { createUiServer } from '../src/ui-server.mjs';
-import { fixtures } from '../experiments/design-systems/fixtures.mjs';
+import { fixtures } from './component-fixture.mjs';
 import { buildTaskWorkspace, taskCatalogue } from '../src/task-workspace.mjs';
 import { demoInventory } from '../src/ui-demo.mjs';
 
@@ -22,11 +22,11 @@ try {
   await context.route('**/api/llm/status', route => route.fulfill({ json: { active: 'model', accounts: [] } }));
   await context.route('**/api/llm/models', route => route.fulfill({ json: { models: [{ id: 'model', name: 'Test model' }] } }));
   let scope = (await (await fetch(`${origin}/api/status`)).json()).scope;
-  const ids = fixtures.sources.filter(source => source.courseName.includes('ELEC')).map(source => source.id);
+  const ids = fixtures.sources.map(source => source.id);
   const catalogue = taskCatalogue(demoInventory());
-  const task = buildTaskWorkspace({ title: 'Filter design', goal: fixtures.scenarios.planner.goal, question: '',
+  const task = buildTaskWorkspace({ title: 'Filter design', goal: fixtures.planner.goal, question: '',
     sections: [{ title: 'Requirements and rubric', purpose: 'Finish the report', sourceIds: ids }] }, catalogue, catalogue.length, catalogue.length);
-  let program = { ...structuredClone(fixtures.scenarios.planner), answer: `- **Check the requirements** and begin a draft [${ids[0]}].`, layout: 'columns' };
+  let program = { ...structuredClone(fixtures.planner), answer: `- **Check the requirements** and begin a draft [${ids[0]}].`, layout: 'columns' };
   let release, started;
   await context.route('**/api/llm/answer', async route => {
     requests.push(route.request().postDataJSON());
@@ -39,6 +39,13 @@ try {
   await send('Help me finish the filter report');
   const frame = () => page.frameLocator('.generated-components');
   await frame().locator('li strong').getByText('Check the requirements', { exact: true }).waitFor();
+  assert.match(await frame().getByRole('heading', { name: 'Requirements', exact: true }).evaluate(element => getComputedStyle(element).fontFamily), /^"?Source Serif 4/);
+  assert.match(await frame().getByRole('textbox', { name: 'Assignment draft' }).evaluate(element => getComputedStyle(element).fontFamily), /^"?Source Sans 3/);
+  await frame().locator('html').evaluate(async () => {
+    const fonts = await Promise.all(['400 16px "Source Sans 3"', 'italic 400 16px "Source Sans 3"', '600 18px "Source Serif 4"']
+      .map(font => document.fonts.load(font)));
+    if (fonts.some(([font]) => font?.status !== 'loaded')) throw new Error('Bundled workspace fonts did not load');
+  });
   assert.doesNotMatch(await frame().locator('.workspace-prose').first().textContent(), /\*\*|\[[\w-]{24}\]/);
   assert.equal(await frame().getByRole('heading', { name: program.title, exact: true }).count(), 0);
   await frame().getByRole('textbox', { name: 'Assignment draft' }).fill('My report outline: introduce the design and explain the calculations.');

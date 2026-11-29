@@ -82,6 +82,13 @@ try {
   assert.equal(await page.locator('.widget').count(), 3);
   assert.match(await page.locator('#widget-deadlines').textContent(), /Assignment 3/);
   assert.match(await page.locator('#widget-announcements').textContent(), /Midterm review/);
+  assert.match(await page.locator('#heading').evaluate(element => getComputedStyle(element).fontFamily), /^"?Source Serif 4/);
+  assert.match(await page.locator('#prompt').evaluate(element => getComputedStyle(element).fontFamily), /^"?Source Sans 3/);
+  await page.evaluate(async () => {
+    const fonts = await Promise.all(['400 16px "Source Sans 3"', 'italic 400 16px "Source Sans 3"', '600 26px "Source Serif 4"']
+      .map(font => document.fonts.load(font)));
+    if (fonts.some(([font]) => font?.status !== 'loaded')) throw new Error('Local app fonts did not load');
+  });
   await page.screenshot({ path: '.dd2l/ui-home.png' });
   // The core assignment workspace works locally, including ambiguity and follow-ups.
   await page.locator('#prompt').fill('I am going to work on assignment 2');

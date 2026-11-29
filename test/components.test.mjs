@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixtures } from '../experiments/design-systems/fixtures.mjs';
+import { fixtures } from '../scripts/component-fixture.mjs';
 import { validComponents, validComponentContext, componentState, componentAction, validComponentState } from '../ui/component-contract.js';
 import { validSavedWorkspace } from '../ui/workspace-storage.js';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { Store } from '../src/store.mjs';
 import { createUiServer } from '../src/ui-server.mjs';
 
-const program = () => ({ ...structuredClone(fixtures.scenarios.planner), answer: 'Review the verified requirements.', layout: 'columns' });
+const program = () => ({ ...structuredClone(fixtures.planner), answer: 'Review the verified requirements.', layout: 'columns' });
 test('component programs validate source IDs, fields, layouts and serializable bounded state', () => {
   const plan = program();
   assert.equal(validComponents(plan, fixtures.sources), true);

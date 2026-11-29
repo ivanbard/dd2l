@@ -7,6 +7,13 @@ No runtime CDN is used. The build uses esbuild; its source is a development depe
 
 Navigation and workspace icons come from [Lucide](https://lucide.dev) 0.468.0 (square-pen, search, book-open, settings, circle-help, external-link, file-text and rotate-ccw). Stroke colors match the UI and the question mark is enlarged for smaller sizes. The [Lucide ISC license notice](ui/assets/LUCIDE-LICENSE.txt) covers the locally bundled SVGs.
 
+# UI fonts
+
+dd2l bundles Adobe's [Source Sans 3 v3.052R](https://github.com/adobe-fonts/source-sans/releases/tag/3.052R)
+and [Source Serif 4 v4.005R](https://github.com/adobe-fonts/source-serif/releases/tag/4.005R)
+under the SIL Open Font License 1.1. The original notices are included for
+[Source Sans 3](ui/assets/source-sans-3-OFL.txt) and [Source Serif 4](ui/assets/source-serif-4-OFL.txt).
+
 # Dot-matrix loading indicator
 
 The app's 5×5 Origin Wave indicator is adapted from `DotmSquare12` (`@dotmatrix/dotm-square-12`), dot-matrix v1.5.0 by [zzzzshawn/matrix](https://github.com/zzzzshawn/matrix), as published at [Dot Matrix](https://dotmatrix.zzzzshawn.cloud/). `ui/loading.js` and the `dot-origin-wave` CSS preserve its origin, Manhattan ring delays, opacity curve and reduced-motion appearance in plain JavaScript/CSS. This adaptation is bundled for use inside dd2l, not offered as a standalone component or library. The indicator itself uses no React, Tailwind, registry CLI or external runtime.
