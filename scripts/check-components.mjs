@@ -25,7 +25,7 @@ try {
   const catalogue = taskCatalogue(demoInventory());
   const task = buildTaskWorkspace({ title: 'Filter design', goal: fixtures.scenarios.planner.goal, question: '',
     sections: [{ title: 'Requirements and rubric', purpose: 'Finish the report', sourceIds: ids }] }, catalogue, catalogue.length, catalogue.length);
-  let program = { ...structuredClone(fixtures.scenarios.planner), answer: 'Check the requirements and begin a draft beside them.', layout: 'columns' };
+  let program = { ...structuredClone(fixtures.scenarios.planner), answer: `- **Check the requirements** and begin a draft [${ids[0]}].`, layout: 'columns' };
   let release, started;
   await context.route('**/api/llm/answer', async route => {
     requests.push(route.request().postDataJSON());
@@ -37,6 +37,9 @@ try {
   const send = async text => { await page.locator('#prompt').fill(text); await page.locator('#prompt').press('Enter'); await page.locator('.generated-components[data-ready="true"]').waitFor(); };
   await send('Help me finish the filter report');
   const frame = () => page.frameLocator('.generated-components');
+  await frame().locator('li strong').getByText('Check the requirements', { exact: true }).waitFor();
+  assert.doesNotMatch(await frame().locator('.workspace-prose').first().textContent(), /\*\*|\[[\w-]{24}\]/);
+  assert.equal(await frame().getByRole('heading', { name: program.title, exact: true }).count(), 0);
   await frame().getByRole('textbox', { name: 'Assignment draft' }).fill('My report outline: introduce the design and explain the calculations.');
   await frame().getByRole('textbox', { name: 'Draft notes' }).fill('Check phase plot labels.');
   await frame().getByRole('checkbox').first().check();
@@ -44,10 +47,9 @@ try {
   const draftBox = await frame().getByRole('textbox', { name: 'Assignment draft' }).boundingBox();
   const requirementsBox = await frame().getByRole('heading', { name: 'Requirements', exact: true }).boundingBox();
   assert.ok(draftBox.x > requirementsBox.x + 100);
-  const dimensions = await frame().locator('#root').evaluate(root => ({ width: innerWidth, root: root.getBoundingClientRect().width,
-    children: [...root.children].map(node => ({ tag: node.tagName, width: node.getBoundingClientRect().width, className: node.className })),
-    heading: root.querySelector('h1').getBoundingClientRect().width, draft: root.querySelector('.draft-editor').getBoundingClientRect().width }));
-  assert.ok(dimensions.heading > 700 && dimensions.draft > 350, JSON.stringify(dimensions));
+  const dimensions = await frame().locator('#root').evaluate(root => ({ width: root.getBoundingClientRect().width,
+    draft: root.querySelector('.draft-editor').getBoundingClientRect().width }));
+  assert.ok(dimensions.width > 700 && dimensions.draft > 350, JSON.stringify(dimensions));
   await page.setViewportSize({ width: 1400, height: 1700 });
   await page.evaluate(() => scrollTo(0, 0));
   await frame().locator('html').evaluate(() => scrollTo(0, 0));
@@ -64,7 +66,7 @@ try {
   await frame().getByRole('textbox', { name: 'Assignment draft' }).pressSequentially(' Updated while generating.');
   release(); await followup;
   await page.locator('#canvas-title').getByText('Report workspace with tabs', { exact: true }).waitFor();
-  await frame().getByRole('heading', { name: 'Report workspace with tabs' }).waitFor();
+  await frame().getByRole('tab', { name: 'Requirements' }).waitFor();
   assert.match(await frame().getByRole('textbox', { name: 'Assignment draft' }).inputValue(), /Updated while generating/);
   await frame().getByRole('button', { name: 'Notes from earlier layouts' }).click();
   await frame().getByText('Check phase plot labels.', { exact: true }).waitFor();
@@ -82,6 +84,16 @@ try {
   await page.locator('.generated-components[data-ready="true"]').waitFor();
   assert.equal(await frame().getByRole('textbox', { name: 'Assignment draft' }).inputValue(), record.state.draft);
   assert.equal(await frame().getByRole('checkbox').first().isChecked(), true);
+  const editor = frame().getByRole('textbox', { name: 'Assignment draft' });
+  for (const [start, length, button] of [[0, 2, 'Bold'], [7, 6, 'Underline'], [17, 7, 'Highlight']]) {
+    await editor.evaluate((field, [start, length]) => { field.focus(); field.setSelectionRange(start, start + length); }, [start, length]);
+    await frame().getByRole('button', { name: `${button} selection` }).click();
+  }
+  await frame().getByRole('button', { name: 'Preview' }).click();
+  for (const markup of ['strong', 'u', 'mark']) assert.equal(await frame().locator(`.draft-preview ${markup}`).count(), 1);
+  assert.match(await frame().locator('.draft-editor').textContent(), /\d+ words · \d+ characters/);
+  await frame().getByRole('button', { name: 'Edit', exact: true }).click();
+  await editor.fill(record.state.draft);
   await page.getByRole('button', { name: 'Restart progress' }).click();
   await frame().locator('input[name="calculations"]:not(:checked)').waitFor({ state: 'attached' });
   await page.locator('.generated-components[data-ready="true"]').waitFor();

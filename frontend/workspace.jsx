@@ -27,5 +27,5 @@ addEventListener('message', event => {
   };
   display();
   requestAnimationFrame(() => requestAnimationFrame(() => { if (!failed) { send({ type: 'ready' }); send({ type: 'state', state }); } }));
-  new ResizeObserver(() => send({ type: 'height', height: rootElement.scrollHeight + 24 })).observe(rootElement);
+  new ResizeObserver(() => send({ type: 'height', height: Math.ceil(rootElement.getBoundingClientRect().height) + 2 })).observe(rootElement);
 });

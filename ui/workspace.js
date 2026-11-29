@@ -46,7 +46,7 @@ export function createWorkspace(target, report, changed, exportDraft) {
           } else if (data.type === 'source' && typeof data.id === 'string') custom.inspectSource(data.id, sources);
           else if (data.type === 'error' && typeof data.message === 'string') { clearTimeout(readyTimer); frame.inert = true; report(data.message.slice(0, 600)); }
           else if (data.type === 'export') exportDraft(snapshotValue());
-          else if (data.type === 'height' && Number.isFinite(data.height)) frame.style.height = `${Math.min(1600, Math.max(360, data.height))}px`;
+          else if (data.type === 'height' && Number.isFinite(data.height)) frame.style.height = `${Math.min(48000, Math.max(72, data.height))}px`;
         };
         frame.contentWindow.postMessage({ type: 'components-init', program, state, sources: sources.map(({ id, title, stale }) => ({ id, title, stale })) }, '*', [channel.port2]);
       }, { once: true });
