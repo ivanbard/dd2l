@@ -7,13 +7,37 @@ const element = (tag, text, className) => {
 const date = value => value ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Not retrieved';
 const labels = { missing: 'Not retrieved', inaccessible: 'Inaccessible', not_configured: 'Not configured', stale: 'Stale cache', available: 'Cached' };
 
-function sourceLink(source, demo, label = 'Open assignment in Brightspace ↗') {
-  if (demo) return element('small', 'Demo · sample coursework', 'source-meta');
-  const link = element('a', label);
-  link.href = source.url;
+export function externalLink(url, label) {
+  const link = element('a', '↗', 'external-link');
+  link.href = url;
+  link.title = label;
+  link.setAttribute('aria-label', `${label} (opens in a new tab)`);
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   return link;
+}
+
+function sourceTitle(tag, source, demo, label) {
+  const heading = element(tag, source.title, 'source-title');
+  if (!demo) heading.append(externalLink(source.url, label));
+  return heading;
+}
+
+function rubricTable(rows, title) {
+  const table = element('table', undefined, 'rubric-table');
+  table.setAttribute('aria-label', title);
+  const header = table.createTHead().insertRow();
+  for (const label of ['Criterion', 'Points', 'Requirement']) {
+    const cell = element('th', label); cell.scope = 'col'; header.append(cell);
+  }
+  const body = table.createTBody();
+  for (const { criterion, points, description } of rows) {
+    const row = body.insertRow();
+    const heading = element('th', criterion); heading.scope = 'row'; row.append(heading);
+    row.insertCell().textContent = points ?? '—';
+    row.insertCell().textContent = description || '—';
+  }
+  return table;
 }
 
 export function renderAssignmentWorkspace(target, workspace, demo, choose) {
@@ -35,29 +59,33 @@ export function renderAssignmentWorkspace(target, workspace, demo, choose) {
     }
     return;
   }
-  target.append(element('p', `${workspace.courseName} · ${workspace.stale ? 'Stale cache' : 'Cached'} · ${date(workspace.lastSuccess)}`, 'source-meta'));
-  const overview = element('article', undefined, 'widget assignment-overview');
-  overview.append(element('p', workspace.intent === 'submit' ? 'SUBMISSION CHECK' : 'YOUR ASSIGNMENT', 'eyebrow'),
-    element('h3', `Due ${date(workspace.dueDate)}`), element('p', workspace.submissionStatus),
-    element('p', `Opens ${date(workspace.startDate)} · Closes ${date(workspace.endDate)}`, 'source-meta'),
-    sourceLink(workspace, demo, 'Open submission dropbox in Brightspace ↗'));
+  target.append(element('p', workspace.courseName, 'source-meta'));
+  const overview = element('section', undefined, 'assignment-overview');
+  overview.append(sourceTitle('h3', { ...workspace, title: workspace.intent === 'submit' ? 'Submission check' : 'Overview' }, demo, 'Open submission dropbox in Brightspace'));
+  const facts = element('dl');
+  const summary = [['Due', date(workspace.dueDate)], ['Submission status', workspace.submissionStatus],
+    ...[['Opens', workspace.startDate], ['Closes', workspace.endDate]].filter(([, value]) => value).map(([label, value]) => [label, date(value)])];
+  for (const [label, value] of summary) {
+    const item = element('div'); item.append(element('dt', label), element('dd', value)); facts.append(item);
+  }
+  overview.append(facts, element('p', `${workspace.stale ? 'Stale cache' : 'Cached'} · ${date(workspace.lastSuccess)}`, 'source-meta'));
   target.append(overview);
   const grid = element('div', undefined, 'assignment-grid');
   for (const record of [...workspace.records, ...workspace.supporting]) {
-    const card = element('article', undefined, 'widget assignment-card');
+    const card = element('article', undefined, 'assignment-card');
     card.dataset.category = record.category;
-    card.append(element('p', record.reason || labels[record.status], 'eyebrow'), element('h3', record.title));
-    if (record.text) {
+    card.append(sourceTitle('h3', record, demo, `Open ${record.title} in Brightspace`));
+    if (record.rows?.length) card.append(rubricTable(record.rows, record.title));
+    else if (record.text) {
       const details = element('details');
       details.open = ['instructions', 'rubric'].includes(record.category);
       details.append(element('summary', 'Read source'), element('p', record.text, 'assignment-text'));
       card.append(details);
-    } else card.append(element('p', record.status === 'available' ? 'No text in the cached response. Check Brightspace for details.' : `${labels[record.status]}. Check Brightspace or refresh after collection finishes.`));
-    card.append(element('p', `${labels[record.status]} · Last retrieved ${date(record.lastSuccess)}`, 'source-meta'), sourceLink(record, demo,
-      record.reason ? 'Open source in Brightspace ↗' : 'Open assignment in Brightspace ↗'));
+    } else card.append(element('p', record.status === 'available' ? 'No text in the cached response.' : labels[record.status]));
+    if (record.lastSuccess || record.reason) card.append(element('p', [record.reason, record.lastSuccess && `${labels[record.status]} · ${date(record.lastSuccess)}`].filter(Boolean).join(' · '), 'source-meta'));
     grid.append(card);
   }
-  target.append(grid, element('p', 'Follow-up questions use this assignment. Choose New search or change course to clear it. Cached submissions do not confirm current submission status.', 'retrieval-note'));
+  target.append(grid);
 }
 
 function renderTask(target, workspace, demo) {
@@ -90,13 +118,12 @@ function renderTask(target, workspace, demo) {
         card.id = `answer-source-${citation}`;
         card.tabIndex = -1;
       }
-      card.append(element('p', `${source.courseName} · ${labels[source.status] || 'Cached'}`, 'eyebrow'), element('h4', source.title));
+      card.append(sourceTitle('h4', source, demo, `Open ${source.title} in Brightspace`), element('p', `${source.courseName} · ${labels[source.status] || 'Cached'}`, 'source-meta'));
       if (source.dueDate) card.append(element('p', `Due ${date(source.dueDate)}`));
       const details = element('details');
       details.open = section.sources.length <= 3;
       details.append(element('summary', 'Read source'), element('p', source.text, 'assignment-text'));
-      card.append(details, element('p', `${source.stale ? 'Stale cache' : labels[source.status] || 'Cached'} · Last retrieved ${date(source.lastSuccess)}`, 'source-meta'),
-        sourceLink(source, demo, source.url.includes('/dropbox/') ? 'Open assignment in Brightspace ↗' : 'Open course in Brightspace ↗'));
+      card.append(details, element('p', `${source.stale ? 'Stale cache' : labels[source.status] || 'Cached'} · Last retrieved ${date(source.lastSuccess)}`, 'source-meta'));
       grid.append(card);
     }
     group.append(grid);

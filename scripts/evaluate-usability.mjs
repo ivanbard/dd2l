@@ -164,7 +164,9 @@ try {
           result.checks.cachedSubmissionQualified = /cached response/i.test(await at('.assignment-overview').innerText());
           break;
         case '04-empty-search': {
-          result.checks.explicitEmptyState = data.total === 0 && await at('#result-list .empty').isVisible();
+          result.checks.explicitEmptyState = data.total === 0 && await page.getByRole('heading', { name: 'No search results' }).isVisible();
+          await at('#empty-help summary').click();
+          await see('help', mobile);
           const recovered = await send('retrieval');
           result.checks.recovered = recovered.total > 0;
           await see('recovered', mobile);

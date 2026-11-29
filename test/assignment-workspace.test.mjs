@@ -30,6 +30,8 @@ test('natural language resolves the course and assignment, gathering related rec
   assert.equal(workspace.id, '202');
   assert.equal(workspace.records[0].category, 'instructions');
   assert.match(workspace.records.find(record => record.category === 'rubric').text, /Validation\nPoints: 40/);
+  assert.deepEqual(workspace.records.find(record => record.category === 'rubric').rows.map(({ criterion, points }) => [criterion, points]),
+    [['Design and calculations', 40], ['Validation', 40], ['Presentation', 20]]);
   assert.match(workspace.records.find(record => record.category === 'attachment').text, /1 kHz/);
   assert.equal(workspace.supporting.length, 2);
   assert.ok(workspace.supporting.every(source => source.course === '103' && source.reason));

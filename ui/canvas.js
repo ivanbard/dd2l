@@ -1,4 +1,5 @@
 import { validCanvas, validCanvasState } from './canvas-contract.js';
+import { externalLink } from './assignment-workspace.js';
 
 export function createCanvas(target, report) {
   let program, state = {}, frame, port, requestId = 0, generation = 0, lastError = '';
@@ -28,13 +29,12 @@ export function createCanvas(target, report) {
       const source = await response.json();
       if (!response.ok) throw new Error(source.error || 'This source is no longer available.');
       if (generation !== current || sourceRequest !== controller) return;
-      const title = document.createElement('h3'); title.textContent = source.title; title.tabIndex = -1;
+      const title = document.createElement('h3'); title.textContent = source.title; title.tabIndex = -1; title.className = 'source-title';
       const status = document.createElement('p'); status.className = 'source-meta';
       status.textContent = `${source.courseName} · ${source.stale ? 'Stale cache' : 'Cached'} · ${source.lastSuccess || 'Retrieval date unknown'}`;
       const text = document.createElement('p'); text.className = 'assignment-text'; text.textContent = source.text;
-      const link = document.createElement('a'); link.textContent = 'Open in Brightspace ↗';
-      link.href = source.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
-      inspector.replaceChildren(title, status, text, link); inspector.hidden = false; title.focus();
+      title.append(externalLink(source.url, `Open ${source.title} in Brightspace`));
+      inspector.replaceChildren(title, status, text); inspector.hidden = false; title.focus();
     } catch (error) { if (error.name !== 'AbortError' && generation === current) report(error.message); }
   }
 

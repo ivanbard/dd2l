@@ -1,7 +1,7 @@
 import { createWidgets } from './widgets.js';
 import { renderAnswerView } from './answer-renderer.js';
 import { startLoading } from './loading.js';
-import { renderAssignmentWorkspace } from './assignment-workspace.js';
+import { externalLink, renderAssignmentWorkspace } from './assignment-workspace.js';
 import { createWorkspace } from './workspace.js';
 import { validComponents, componentSourceIds } from './component-contract.js';
 import { createWorkspaceStore, exportWorkspaceDraft } from './workspace-storage.js';
@@ -268,11 +268,8 @@ async function askAI() {
       article.tabIndex = -1;
       article.append(element('h3', `[${i + 1}] ${source.title}`), element('p', source.excerpt),
         element('p', `${source.courseName} · ${source.stale ? 'Stale cache' : 'Cached'} · ${date(source.lastSuccess)}`, 'source-meta'));
-      const link = element('a', source.url.includes('/dropbox/') ? 'Open assignment in Brightspace ↗' : 'Open course in Brightspace ↗');
-      link.href = source.url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      article.append(link);
+      article.querySelector('h3').className = 'source-title';
+      article.querySelector('h3').append(externalLink(source.url, `Open ${source.title} in Brightspace`));
       $('answer-sources').append(article);
     }
     $('ai-answer').hidden = false;
@@ -366,25 +363,21 @@ async function search(browse = false) {
     }
     $('workspace').classList.add('has-results');
     $('results').hidden = false;
-    $('results-title').textContent = browse ? 'Course materials' : 'Search results';
-    $('result-count').textContent = `${Math.min(30, data.total)} of ${data.total} sources`;
+    $('results-title').textContent = !data.total ? 'No search results' : browse ? 'Course materials' : 'Search results';
+    $('result-count').textContent = data.total ? `${Math.min(30, data.total)} of ${data.total} sources` : '';
+    $('empty-help').hidden = !!data.total;
+    $('empty-help').open = false;
     $('result-list').replaceChildren();
     for (const source of data.results) {
       const article = element('article', undefined, 'source');
+      const title = element('h3', source.title, 'source-title');
+      if (!data.demo) title.append(externalLink(source.url, `Open ${source.title} in onQ`));
       article.append(element('div', `${source.courseName} · ${source.category.replaceAll('_', ' ')}`, 'source-meta'),
-        element('h3', source.title), element('p', source.excerpt));
+        title, element('p', source.excerpt));
       const meta = element('div', `${source.stale ? 'Stale cache · ' : 'Cached · '}${date(source.lastSuccess)}`, `source-meta${source.stale ? ' stale' : ''}`);
       article.append(meta);
-      if (!data.demo) {
-        const link = element('a', 'Open course in onQ ↗');
-        link.href = source.url;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        article.append(link);
-      }
       $('result-list').append(article);
     }
-    if (!data.total) $('result-list').append(element('p', 'No matching cached sources. Try a course name, topic, or assignment keyword. Only material already retrieved by the connector can appear here.', 'empty'));
     $('results-title').focus();
   } catch (error) {
     if (error.name !== 'AbortError' && request === current) {
