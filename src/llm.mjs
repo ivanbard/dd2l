@@ -71,14 +71,16 @@ export class ChatGPT {
     this.queue = Promise.resolve();
   }
 
+  async #readState() {
+    try { return JSON.parse((await this.crypt(await readFile(this.path), true)).toString()); }
+    catch (error) { if (error.code !== 'ENOENT') throw fail('AI credentials could not be unlocked.'); }
+  }
+
   transaction(fn) {
     const run = this.queue.then(async () => {
       const release = await lock(this.directory);
       try {
-        let state;
-        try { state = JSON.parse((await this.crypt(await readFile(this.path), true)).toString()); }
-        catch (error) { if (error.code !== 'ENOENT') throw fail('AI credentials could not be unlocked.'); }
-        state ??= { host: `urn:uuid:${randomUUID()}`, accounts: [], active: null };
+        const state = await this.#readState() ?? { host: `urn:uuid:${randomUUID()}`, accounts: [], active: null };
         return await fn(state, async () => atomicWrite(this.path, await this.crypt(Buffer.from(JSON.stringify(state)))));
       } finally { await release(); }
     });
@@ -110,9 +112,11 @@ export class ChatGPT {
       id_token: tokens.id_token || previous.id_token, scopes: granted, expiresAt: Date.now() + tokens.expires_in * 1000 };
   }
 
-  status() {
-    return this.transaction(state => ({ active: state.active,
-      accounts: state.accounts.map(a => ({ id: a.client_id, label: `${a.email || 'ChatGPT account'} · ${a.client_id.slice(-8)}`, connected: !!a.access_token })) }));
+  async status() {
+    // Atomic replacement lets status read the last committed accounts while a request is running.
+    const state = await this.#readState();
+    return { active: state?.active ?? null,
+      accounts: (state?.accounts ?? []).map(a => ({ id: a.client_id, label: `${a.email || 'ChatGPT account'} · ${a.client_id.slice(-8)}`, connected: !!a.access_token })) };
   }
 
   login(redirectUri, id) {

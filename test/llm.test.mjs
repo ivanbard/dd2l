@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { ChatGPT, responseText, verifyIdentity } from '../src/llm.mjs';
 import { createUiServer } from '../src/ui-server.mjs';
 
@@ -84,6 +85,27 @@ test('refresh is serialized and atomically saves rotating credentials, with no A
   assert.deepEqual(results[0], { models: [{ id: 'available', name: 'Available' }] });
   llm.fetch = async () => new Response('', { status: 401 });
   await assert.rejects(llm.models(), /Sign in again/);
+});
+
+test('account status is available while a ChatGPT model request is in progress', async t => {
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const { llm } = await fixture(t, async url => {
+    if (!url.endsWith('/models')) return Response.json(tokens);
+    started.resolve();
+    await finish.promise;
+    return Response.json({ models: [] });
+  });
+  await connect(llm);
+  const models = llm.models();
+  try {
+    await Promise.race([started.promise, models]);
+    const status = await Promise.race([llm.status(), delay(5000, null, { ref: false })]);
+    assert.equal(status?.active, 'oaiapp_test');
+  } finally {
+    finish.resolve();
+    await models;
+  }
 });
 
 test('answers use public Responses with no storage or tools and require completed streaming', async t => {
