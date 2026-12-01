@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { ChatGPT, responseText, verifyIdentity } from '../src/llm.mjs';
 import { createUiServer } from '../src/ui-server.mjs';
 
@@ -84,6 +85,27 @@ test('refresh is serialized and atomically saves rotating credentials, with no A
   assert.deepEqual(results[0], { models: [{ id: 'available', name: 'Available' }] });
   llm.fetch = async () => new Response('', { status: 401 });
   await assert.rejects(llm.models(), /Sign in again/);
+});
+
+test('account status is available while a ChatGPT model request is in progress', async t => {
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const { llm } = await fixture(t, async url => {
+    if (!url.endsWith('/models')) return Response.json(tokens);
+    started.resolve();
+    await finish.promise;
+    return Response.json({ models: [] });
+  });
+  await connect(llm);
+  const models = llm.models();
+  try {
+    await Promise.race([started.promise, models]);
+    const status = await Promise.race([llm.status(), delay(5000, null, { ref: false })]);
+    assert.equal(status?.active, 'oaiapp_test');
+  } finally {
+    finish.resolve();
+    await models;
+  }
 });
 
 test('answers use public Responses with no storage or tools and require completed streaming', async t => {
@@ -205,6 +227,29 @@ test('canvas generation uses the existing model connection, bounded program sche
   await connect(llm);
   assert.deepEqual(await llm.generateCanvas('Add practice questions', 'chosen-model', [{ id: 'verified-source', title: 'Seminar reading', excerpt: 'Read chapter 8.', url: 'https://school.example' }],
     { program, state: { inputs: { notes: { value: 'My progress', checked: false } } } }), program);
+});
+
+test('Mantine generation uses the existing model connection, source-bound components and prior drafts', async t => {
+  const program = { title: 'Report desk', goal: 'Finish the report', answer: 'Review the requirements.', layout: 'columns',
+    sections: [{ id: 'requirements', type: 'reading', title: 'Requirements', text: 'Read chapter 8.', sourceIds: ['verified-source'] }] };
+  let malicious = false;
+  const { llm } = await fixture(t, async (url, options) => {
+    if (url.endsWith('/oauth/token')) return Response.json(tokens);
+    const body = JSON.parse(options.body), input = JSON.parse(body.input[0].content);
+    assert.equal(body.model, 'chosen-model'); assert.equal(body.store, false);
+    assert.ok(body.text.format.schema.properties.program.anyOf[0].properties.layout);
+    assert.match(body.instructions, /app already provides the assignment draft/);
+    assert.match(body.instructions, /state\.inputs\.cutoff\?\.value/);
+    assert.equal(input.sources[0].url, undefined);
+    assert.equal(input.previousWorkspace.state.draft, 'My work');
+    const output = { program: malicious ? { ...program, js: 'bad()' } : program };
+    return stream(event({ type: 'response.output_text.delta', delta: JSON.stringify(output) }) + event({ type: 'response.completed' }));
+  });
+  await connect(llm);
+  const generate = () => llm.generateWorkspace('Finish my report', 'chosen-model', [{ id: 'verified-source', excerpt: 'Read chapter 8.', url: 'https://school.example' }], { program, state: { draft: 'My work' } });
+  assert.deepEqual(await generate(), program);
+  malicious = true;
+  await assert.rejects(generate(), /could not be verified/);
 });
 
 test('AI HTTP writes require local JSON origin, bounded input and explicit coursework consent', async t => {

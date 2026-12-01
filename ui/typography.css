@@ -1,0 +1,27 @@
+@font-face {
+  font-family: 'Manrope';
+  src: url('./assets/manrope-regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Manrope';
+  src: url('./assets/manrope-semibold.woff2') format('woff2');
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Manrope';
+  src: url('./assets/manrope-bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  --app-font-sans: 'Manrope', 'Segoe UI', system-ui, sans-serif;
+  font-family: var(--app-font-sans);
+  font-weight: 600;
+  font-synthesis: style;
+}

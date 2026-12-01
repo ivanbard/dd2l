@@ -13,10 +13,11 @@ export function canvasRuntime(validState) {
         }
         const event = data.event || { type: 'init', action: '', target: {}, values: {} };
         const inputs = { ...state.inputs, ...(event.type === 'init' ? {} : event.values) };
-        state.inputs = inputs;
+        state.inputs = structuredClone(inputs);
         const result = run(state, event, sources) || {};
         state = result.state || state;
-        state.inputs = { ...inputs, ...state.inputs };
+        // Form controls belong to the runtime. Generated state can store derived values separately.
+        state.inputs = inputs;
         initial = result.html ?? initial;
         self.postMessage({ type: 'render', html: initial, state });
       } catch (error) { self.postMessage({ type: 'error', message: String(error.message).slice(0, 500) }); }
@@ -25,8 +26,10 @@ export function canvasRuntime(validState) {
 
   const root = document.getElementById('canvas');
   const style = document.getElementById('generated-style');
-  const tags = new Set('a article aside b blockquote br button caption circle code col colgroup dd defs details div dl dt ellipse em fieldset figcaption figure footer form g h1 h2 h3 h4 h5 h6 header hr i input label legend li line lineargradient main marker nav ol optgroup option p path polygon polyline pre progress rect section select small span stop strong sub summary sup svg table tbody td text textarea th thead time tr tspan ul'.split(' '));
-  const attributes = new Set('id class title role style name type value checked selected disabled readonly required min max step minlength maxlength placeholder rows cols multiple for open colspan rowspan scope datetime tabindex viewbox d x y x1 x2 y1 y2 cx cy r rx ry width height points fill stroke stroke-width stroke-linecap stroke-linejoin transform opacity offset stop-color marker-end preserveaspectratio'.split(' '));
+  const tags = new Set('a article aside b blockquote br button caption circle code col colgroup dd defs details div dl dt ellipse em fieldset figcaption figure footer form g h1 h2 h3 h4 h5 h6 header hr i input label legend li line lineargradient main marker nav ol optgroup option output p path polygon polyline pre progress rect section select small span stop strong sub summary sup svg table tbody td text textarea th thead time tr tspan ul'.split(' '));
+  const math = 'http://www.w3.org/1998/Math/MathML';
+  const mathTags = new Set('math mrow mi mn mo mfrac msqrt mroot msub msup msubsup mtext mstyle mtable mtr mtd munderover munder mover mspace'.split(' '));
+  const attributes = new Set('id class title role style name type value checked selected disabled readonly required min max step minlength maxlength placeholder rows cols multiple for open colspan rowspan scope datetime tabindex inputmode display mathvariant viewbox d x y x1 x2 y1 y2 cx cy r rx ry width height points fill stroke stroke-width stroke-linecap stroke-linejoin transform opacity offset stop-color marker-end preserveaspectratio'.split(' '));
   let port, worker, timer, pending = 0, state = {}, snapshotRequests = [], active = false, rendered = false, currentHtml = '';
   const send = data => port?.postMessage(data);
 
@@ -35,7 +38,9 @@ export function canvasRuntime(validState) {
     template.innerHTML = html;
     const visit = parent => {
       for (const node of [...parent.children]) {
-        if (!tags.has(node.localName.toLowerCase()) || !['http://www.w3.org/1999/xhtml', 'http://www.w3.org/2000/svg'].includes(node.namespaceURI)) { node.remove(); continue; }
+        const allowed = node.namespaceURI === math ? mathTags.has(node.localName) : parent.namespaceURI !== math &&
+          tags.has(node.localName.toLowerCase()) && ['http://www.w3.org/1999/xhtml', 'http://www.w3.org/2000/svg'].includes(node.namespaceURI);
+        if (!allowed) { node.remove(); continue; }
         for (const attribute of [...node.attributes]) {
           const name = attribute.name.toLowerCase();
           if (!attributes.has(name) && !name.startsWith('aria-') && !['data-action', 'data-source'].includes(name)) node.removeAttribute(attribute.name);
@@ -52,9 +57,9 @@ export function canvasRuntime(validState) {
     return template.content;
   }
 
-  function controls() {
+  function controls(container = root) {
     const values = {};
-    for (const field of root.querySelectorAll('input,textarea,select')) {
+    for (const field of container.querySelectorAll('input,textarea,select')) {
       const key = field.name || field.id;
       if (!key || ['__proto__', 'constructor', 'prototype'].includes(key)) continue;
       if (field.type === 'radio' && !field.checked && values[key]?.checked) continue;
@@ -104,7 +109,10 @@ export function canvasRuntime(validState) {
     active = true;
     port = event.ports[0];
     state = validState(event.data.state) ? event.data.state : {};
-    style.textContent = event.data.program.css;
+    const program = event.data.program;
+    style.textContent = program.css;
+    const saved = Object.entries(state.inputs || {}).filter(([, value]) => typeof value?.value === 'string' && typeof value.checked === 'boolean');
+    state.inputs = { ...controls(sanitize(program.html)), ...Object.fromEntries(saved) };
     root.textContent = 'Opening workspace…';
     port.onmessage = ({ data }) => {
       if (data.type === 'snapshot') { snapshotRequests.push(data.id); snapshots(); }
@@ -140,8 +148,8 @@ export function canvasRuntime(validState) {
       snapshots();
     };
     worker.onerror = () => stop('The generated workspace could not run. Your sources remain available.');
-    dispatch({ type: 'init', ...event.data.program, state, sources: event.data.sources });
-    new ResizeObserver(() => send({ type: 'height', height: Math.min(1600, Math.max(360, document.documentElement.scrollHeight)) })).observe(root);
+    dispatch({ type: 'init', ...program, state, sources: event.data.sources });
+    new ResizeObserver(() => send({ type: 'height', height: Math.ceil(root.getBoundingClientRect().height) + 2 })).observe(root);
   });
 
   for (const type of ['click', 'input', 'change', 'submit']) root.addEventListener(type, event => {
