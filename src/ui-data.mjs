@@ -8,13 +8,16 @@ const categories = new Set(['content', 'overview', 'syllabus_source', 'assignmen
   'calendar', 'calendar_occurrences', 'content_file', 'assignment_file', 'linked_content', 'video_transcript',
   'quiz_details', 'own_quiz_attempts', 'grades', 'own_feedback', 'feedback_file', 'rubrics',
   'discussion_forums', 'discussion_topics', 'discussion_posts', 'discussion_file']);
+const deadlineCategories = new Set(['assignments', 'quizzes', 'quiz_details', 'calendar', 'calendar_occurrences']);
+// Assignment details can hide entries that are still present in the assignment list.
+const homeCategories = ['enrollments', 'announcements', 'assignment_detail', ...deadlineCategories];
 const textFields = new Set(['Title', 'Name', 'Subject', 'Text', 'Html', 'text', 'Description', 'Instructions',
   'Body', 'Content', 'StartDate', 'EndDate', 'DueDate', 'StartDateTime', 'EndDateTime',
   'DisplayedGrade', 'PointsNumerator', 'PointsDenominator', 'WeightedNumerator', 'WeightedDenominator',
   'Feedback', 'FeedbackText', 'Score', 'Points', 'MaxPoints', 'CompletionDate', 'TimeLimit']);
 
 // Open for each request so logout, revoked access and new syncs are reflected immediately.
-export function readInventory(path) {
+export function readInventory(path, view) {
   let db;
   try {
     db = new DatabaseSync(path, { readOnly: true });
@@ -24,8 +27,11 @@ export function readInventory(path) {
       return row ? JSON.parse(row.value) : null;
     };
     const state = meta('state');
-    const rows = db.prepare(`SELECT key,course,category,data,last_success,checked_at,outcome
-      FROM resources`).all()
+    const selected = view === 'courses' ? ['enrollments'] : view === 'home' ? homeCategories : [];
+    const filter = selected.length ? ` WHERE category IN (${selected.map(() => '?').join(',')})` : '';
+    // The UI projects extracted text and metadata, so keep retained file bytes in SQLite.
+    const rows = db.prepare(`SELECT key,course,category,json_remove(data, '$.base64') AS data,last_success,checked_at,outcome
+      FROM resources${filter}`).all(...selected)
       .map(row => ({ ...row, data: JSON.parse(row.data) }));
     const account = meta('account');
     return { ...projectInventory(rows, state, meta('school_origin') ?? SCHOOL), scope: account ? createHash('sha256').update(account).digest('hex') : null };
@@ -85,7 +91,7 @@ export function projectInventory(rows, state, origin = SCHOOL) {
       if (text) sources.push({ id: `${row.key}#${path}`, resourceKey: row.key, course: String(row.course),
         courseName: allowed.get(String(row.course)).name, title, text, category: row.category,
         lastSuccess: row.last_success, checkedAt: row.checked_at, stale: row.outcome !== 'available',
-        dueDate: ['assignments', 'quizzes', 'quiz_details', 'calendar', 'calendar_occurrences'].includes(row.category) && Number.isFinite(Date.parse(value.DueDate)) ? value.DueDate : null,
+        dueDate: deadlineCategories.has(row.category) && Number.isFinite(Date.parse(value.DueDate)) ? value.DueDate : null,
         publishedAt: row.category === 'announcements' ? value.PublishedDate || value.StartDate || null : null,
         url });
       for (const [key, child] of Object.entries(value)) {
@@ -98,12 +104,21 @@ export function projectInventory(rows, state, origin = SCHOOL) {
 }
 
 export function homeInventory(inventory, now = Date.now()) {
-  const sources = inventory.sources.map(({ text, ...source }) => ({ ...source, excerpt: text.slice(0, 300),
-    ref: JSON.stringify([source.course, source.category, source.title]) }));
+  const widgetRow = ({ text, ...source }) => ({ ...source, excerpt: text.slice(0, 300) });
   return { scope: inventory.scope || 'local-empty', courses: inventory.courses,
-    deadlines: sources.filter(source => Date.parse(source.dueDate) >= now).sort((a, b) => Date.parse(a.dueDate) - Date.parse(b.dueDate)),
-    announcements: sources.filter(source => source.category === 'announcements').sort((a, b) => (Date.parse(b.publishedAt) || 0) - (Date.parse(a.publishedAt) || 0)),
-    sources };
+    deadlines: inventory.sources.filter(source => Date.parse(source.dueDate) >= now)
+      .sort((a, b) => Date.parse(a.dueDate) - Date.parse(b.dueDate)).map(widgetRow),
+    announcements: inventory.sources.filter(source => source.category === 'announcements')
+      .sort((a, b) => (Date.parse(b.publishedAt) || 0) - (Date.parse(a.publishedAt) || 0)).map(widgetRow) };
+}
+
+export function shortcutInventory(inventory) {
+  const shortcuts = new Map();
+  for (const { course, courseName, category, title } of inventory.sources) {
+    const ref = JSON.stringify([course, category, title]);
+    shortcuts.set(ref, { ref, course, courseName, title });
+  }
+  return { scope: inventory.scope || 'local-empty', sources: [...shortcuts.values()] };
 }
 
 const stopWords = new Set('a an the what when where which who how are is was were do does did i my me we our you your for of to in on at and or about can could would should please find show tell looking today'.split(' '));
