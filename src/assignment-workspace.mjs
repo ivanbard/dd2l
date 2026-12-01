@@ -27,6 +27,18 @@ function state(row) {
   return readable(row) ? row.outcome === 'available' ? 'available' : 'stale' : 'missing';
 }
 
+function rubricRows(value, depth = 0) {
+  if (depth > 8) return [];
+  if (Array.isArray(value)) return value.slice(0, 100).flatMap(item => rubricRows(item, depth + 1)).slice(0, 100);
+  if (!visible(value)) return [];
+  const criteria = Array.isArray(value.Criteria) ? value.Criteria : [];
+  return [...criteria.slice(0, 100).filter(item => visible(item) && typeof (item.Name ?? item.Title) === 'string').map(item => {
+    const points = item.MaxPoints ?? item.Points ?? item.OutOf;
+    return { criterion: (item.Name ?? item.Title).slice(0, 500), points: typeof points === 'number' && Number.isFinite(points) ? points : null,
+      description: courseworkText(item.Description).slice(0, 4000) };
+  }), ...rubricRows(value.CriteriaGroups, depth + 1)].slice(0, 100);
+}
+
 export function projectAssignments(rows, courses, origin) {
   const assignments = [];
   for (const course of courses) {
@@ -53,9 +65,12 @@ export function projectAssignments(rows, courses, origin) {
       const records = [record('instructions', 'Instructions and deliverables', readable(detail) ? detail : listing, instructions)];
       const rubric = related.find(row => row.category === 'rubrics');
       const embedded = data.Assessment?.Rubrics;
-      records.push(rubric ? record('rubric', 'Rubric', rubric) : embedded?.length
+      const rubricRecord = rubric ? record('rubric', 'Rubric', rubric) : embedded?.length
         ? record('rubric', 'Rubric', readable(detail) ? detail : listing, courseworkText(embedded))
-        : record('rubric', 'Rubric', null));
+        : record('rubric', 'Rubric', null);
+      const rows = rubricRows(rubric ? (readable(rubric) ? rubric.data : null) : embedded);
+      if (rows.length) rubricRecord.rows = rows;
+      records.push(rubricRecord);
       const submissions = related.find(row => row.category === 'own_submissions');
       // A complete empty response establishes no submissions; a missing read does not.
       let submissionStatus = 'Submission status not retrieved';

@@ -30,6 +30,8 @@ test('natural language resolves the course and assignment, gathering related rec
   assert.equal(workspace.id, '202');
   assert.equal(workspace.records[0].category, 'instructions');
   assert.match(workspace.records.find(record => record.category === 'rubric').text, /Validation\nPoints: 40/);
+  assert.deepEqual(workspace.records.find(record => record.category === 'rubric').rows.map(({ criterion, points }) => [criterion, points]),
+    [['Design and calculations', 40], ['Validation', 40], ['Presentation', 20]]);
   assert.match(workspace.records.find(record => record.category === 'attachment').text, /1 kHz/);
   assert.equal(workspace.supporting.length, 2);
   assert.ok(workspace.supporting.every(source => source.course === '103' && source.reason));
@@ -105,17 +107,17 @@ test('HTTP workspace and AI share resolved evidence, validate context, and re-re
   const directory = await mkdtemp(join(tmpdir(), 'dd2l-assignment-'));
   const store = new Store(directory);
   const enrollments = { ...enrollment, complete: true };
-  store.commit({ Identifier: 4 }, 'https://school.example', [enrollments, listing(),
+  store.commit({ Identifier: 4 }, 'https://school.example', [enrollments, listing(), listing('2'),
     row('rubrics', '20/assessment/rubrics', [{ Name: 'Criterion one', Points: 10 }]),
   ], {}, enrollments);
   let calls = 0;
   let failExplanation = false;
   const server = createUiServer({ inventoryPath: join(directory, 'inventory.sqlite'), llm: {
     planWorkspace: async (q, model, { catalogue }) => ({ title: 'Your task', goal: q,
-      question: q === 'assignment 3' ? 'Assignment 3 is not in the cache. Which activity did you mean?' : '',
-      sections: q === 'assignment 3' ? [] : [{ title: 'Criteria', purpose: 'Review the grading criteria',
+      question: q === 'assignment 3' ? 'Assignment 3 is not in the cache. Which activity did you mean?' : q === 'assignment 2' ? 'Which Assignment 2?' : '',
+      sections: ['assignment 2', 'assignment 3'].includes(q) ? [] : [{ title: 'Criteria', purpose: 'Review the grading criteria',
         sourceIds: catalogue.filter(source => source.category === 'rubric').map(source => source.id) }] }),
-    generateCanvas: async (q, model, sources) => {
+    generateWorkspace: async (q, model, sources) => {
     calls++;
     if (failExplanation) throw Object.assign(new Error('Provider unavailable'), { public: true });
     assert.equal(model, 'model');
@@ -136,10 +138,14 @@ test('HTTP workspace and AI share resolved evidence, validate context, and re-re
   assert.equal((await search({ q: 'explain', assignment: '20' })).status, 400);
   assert.equal((await search({ q: 'explain', course: '1', assignment: '../20' })).status, 400);
   assert.equal((await post({ q: 'explain', course: '1', assignment: {} })).status, 400);
+  assert.equal((await post({ q: 'explain', course: '1', assignment: '99' })).status, 404);
+  const ambiguous = await (await post({ q: 'assignment 2' })).json();
+  assert.deepEqual(ambiguous.workspace.choices.map(choice => choice.course), ['1', '2']);
   assert.equal((await post({ q: 'explain', context: { goal: 'study', sourceIds: [], admin: true } })).status, 400);
   assert.equal((await post({ q: 'explain', canvas: { program: {}, state: {} } })).status, 400);
   const answer = await (await post({ q: 'Explain criterion one', course: '1', assignment: '20' })).json();
   assert.equal(answer.workspace.kind, 'task');
+  assert.match(answer.workspace.goal, /Selected assignment: Assignment 2/);
   assert.equal(answer.answer, 'Grounded answer.');
   assert.equal(answer.canvas.title, 'Your workspace');
   const sourceUrl = `${origin}/api/source?id=${answer.sources[0].id}`;

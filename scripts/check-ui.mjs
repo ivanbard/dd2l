@@ -1,52 +1,94 @@
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { createUiServer } from '../src/ui-server.mjs';
+
+mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-02T14:00:00Z') });
 
 const server = createUiServer({ demo: true });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 let callbackServer;
 try {
-  browser = await chromium.launch({ channel: 'chrome', headless: true });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 832 }, reducedMotion: 'reduce' });
+  browser = await chromium.launch({ channel: 'chrome', headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 1080 }, reducedMotion: 'reduce' });
+  const navigate = async selector => { await page.locator('#nav-toggle').click(); await page.locator(selector).click(); };
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const gate = () => { let release; const promise = new Promise(resolve => { release = resolve; }); return { promise, release }; };
-  const initial = gate(), home = gate(), waits = new Map([
-    ['/api/status', initial], ['/api/courses', initial], ['/api/llm/status', initial], ['/api/home', home],
+  const app = gate(), initial = gate(), modelStatus = gate(), home = gate(), waits = new Map([
+    ['/api/status', initial], ['/api/courses', initial], ['/api/llm/status', modelStatus], ['/api/home', home],
   ]);
   await page.route('**/api/**', async route => {
     await waits.get(new URL(route.request().url()).pathname)?.promise;
     await route.continue();
   });
-  await page.goto(`http://127.0.0.1:${server.address().port}`);
-  await page.locator('#course-loading .dot-loader').waitFor();
-  await page.locator('#model-loading .dot-loader').waitFor();
-  assert.equal(await page.locator('#course-loading .dot-loader > span').count(), 25);
-  assert.equal(await page.locator('#model-loading .dot-loader').getAttribute('role'), 'status');
-  assert.equal(await page.locator('#model-loading .dot-loader > span').first().evaluate(dot => getComputedStyle(dot).animationName), 'none');
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const dotStyles = await page.locator('#model-loading .dot-loader > span').evaluateAll(dots => dots.map(dot => ({ name: getComputedStyle(dot).animationName, delay: getComputedStyle(dot).animationDelay })));
-  assert.ok(dotStyles.every(dot => dot.name === 'dot-origin-wave'));
-  assert.equal(dotStyles[6].delay, '0s');
-  assert.equal(dotStyles[24].delay, '1.44s');
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  waits.delete('/api/status'); waits.delete('/api/courses'); waits.delete('/api/llm/status');
+  await page.route('**/app.js', async route => { await app.promise; await route.continue(); }, { times: 1 });
+  await page.goto(`http://127.0.0.1:${server.address().port}`, { waitUntil: 'commit' });
+  await page.waitForFunction(() => document.querySelector('.composer')?.offsetHeight === 128);
+  const adaptiveHint = page.getByText('For adaptive workspaces, connect ChatGPT in Settings');
+  assert.equal(await adaptiveHint.count(), 0);
+  const homePosition = () => page.locator('.home, .home-widgets').evaluateAll(sections => sections.map(section => section.getBoundingClientRect().left));
+  const loadingPosition = await homePosition();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight), false);
+  app.release();
+  for (const selector of ['#course', '#model']) {
+    const select = page.locator(selector);
+    assert.equal(await select.isDisabled(), true);
+    assert.ok(await select.evaluate(element => Number(getComputedStyle(element).opacity) < 1));
+  }
+  assert.equal(await page.locator('.composer-footer .dot-loader').count(), 0);
+  waits.delete('/api/status'); waits.delete('/api/courses');
   initial.release();
-  await page.locator('#widget-loading .dot-loader').waitFor();
-  assert.equal(await page.locator('#widget-loading .dot-loader > span').count(), 25);
+  await page.locator('#course:enabled').waitFor();
+  assert.equal(await page.locator('#model').isDisabled(), true);
+  waits.delete('/api/llm/status'); modelStatus.release();
+  await page.locator('#model:enabled').waitFor();
+  const placeholders = page.locator('#widget-grid .widget-placeholder');
+  const widgetSlots = () => page.locator('#widget-grid > .widget').evaluateAll(tiles =>
+    tiles.map(tile => [tile.offsetLeft, tile.offsetTop, tile.offsetWidth, tile.offsetHeight]));
+  await placeholders.first().waitFor();
+  assert.equal(await placeholders.count(), 3);
+  assert.equal(await page.locator('.widgets-heading .dot-loader').count(), 0);
+  assert.equal(await page.locator('#widget-grid').getAttribute('aria-busy'), 'true');
+  assert.deepEqual(await homePosition(), loadingPosition);
+  const loadingSlots = await widgetSlots();
   waits.delete('/api/home'); home.release();
+  await page.locator('#widget-deadlines').waitFor();
+  assert.equal(await page.locator('#widget-help').isVisible(), false);
+  assert.equal(await placeholders.count(), 0);
+  assert.equal(await page.locator('#widget-grid').getAttribute('aria-busy'), null);
+  assert.deepEqual(await widgetSlots(), loadingSlots);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight), true);
+  assert.deepEqual(await homePosition(), loadingPosition);
+  const footer = page.getByRole('contentinfo');
+  await footer.getByRole('img', { name: 'dd2l' }).evaluate(image => image.decode());
+  await page.setViewportSize({ width: 1280, height: 832 });
   await page.locator('#demo-badge').waitFor({ state: 'visible' });
-  const assets = await page.locator('img').evaluateAll(images => images.map(img => ({ loaded: img.complete && img.naturalWidth > 0,
+  await page.locator('#nav-toggle').press('Enter');
+  await page.locator('#navigation-menu:popover-open').waitFor();
+  const currentSection = page.locator('#navigation-menu [aria-current="true"]');
+  assert.equal(await currentSection.getAttribute('id'), 'search-nav');
+  assert.equal(await currentSection.evaluate(button => getComputedStyle(button).backdropFilter), 'blur(10px)');
+  assert.equal(await page.locator('#courses-nav').evaluate(button => getComputedStyle(button).backdropFilter), 'none');
+  const assets = await page.locator('#nav-toggle img, #navigation-menu img, #send img').evaluateAll(images => images.map(img => ({ loaded: img.complete && img.naturalWidth > 0,
     width: img.getBoundingClientRect().width, height: img.getBoundingClientRect().height })));
-  assert.equal(assets.length, 7);
+  assert.equal(assets.length, 6);
   assert.ok(assets.every(asset => asset.loaded && asset.width > 0 && asset.height > 0));
   const navIcons = await page.locator('.icon-button img').evaluateAll(images => images.map(img => ({
     src: img.getAttribute('src'), width: img.width, height: img.height,
   })));
   assert.equal(navIcons.length, 4);
   assert.ok(navIcons.every(icon => icon.src.endsWith('.svg') && icon.width === 16 && icon.height === 16));
+  const targets = await page.locator('#navigation-menu button').evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().toJSON()));
+  assert.equal(targets.length, 4);
+  assert.equal(await page.getByRole('button', { name: 'Local profile' }).count(), 0);
+  assert.ok(targets.every((target, index) => target.width >= 44 && target.height >= 44 && (!index || target.top >= targets[index - 1].bottom)));
+  await page.locator('#new-chat').focus();
+  await page.keyboard.press('Escape');
+  await page.locator('#navigation-menu').waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'nav-toggle');
   const composer = await page.locator('.composer').boundingBox();
   assert.ok(composer.x > 60);
   assert.ok(composer.y < 200);
@@ -54,7 +96,6 @@ try {
   assert.equal(composer.height, 128);
   assert.equal(await page.locator('#send').isDisabled(), true);
   await mkdir('.dd2l', { recursive: true });
-  await page.locator('#widget-deadlines').waitFor();
   const loaderLifetime = await page.evaluate(async () => {
     const { startLoading } = await import('/loading.js');
     const target = document.createElement('span'); target.setAttribute('aria-busy', 'false'); document.body.append(target);
@@ -69,41 +110,72 @@ try {
   assert.equal(await page.locator('.widget').count(), 3);
   assert.match(await page.locator('#widget-deadlines').textContent(), /Assignment 3/);
   assert.match(await page.locator('#widget-announcements').textContent(), /Midterm review/);
+  assert.match(await page.locator('#heading').evaluate(element => getComputedStyle(element).fontFamily), /^"?Manrope\b/);
+  const promptFonts = await page.locator('#prompt').evaluate(element => [null, '::placeholder'].map(pseudo => {
+    const { fontFamily, fontWeight } = getComputedStyle(element, pseudo);
+    return { fontFamily, fontWeight };
+  }));
+  for (const { fontFamily, fontWeight } of promptFonts) {
+    assert.match(fontFamily, /^"?Manrope\b/);
+    assert.equal(fontWeight, '400');
+  }
+  await page.evaluate(async () => {
+    const fonts = await Promise.all(['400 16px Manrope', '600 16px Manrope', '700 16px Manrope']
+      .map(font => document.fonts.load(font)));
+    if (fonts.some(([font]) => font?.status !== 'loaded')) throw new Error('Local app fonts did not load');
+  });
   await page.screenshot({ path: '.dd2l/ui-home.png' });
   // The core assignment workspace works locally, including ambiguity and follow-ups.
   await page.locator('#prompt').fill('I am going to work on assignment 2');
   await page.locator('#prompt').press('Enter');
   await page.getByRole('heading', { name: 'Which assignment?', exact: true }).waitFor();
+  assert.equal(await footer.isVisible(), false);
+  assert.ok(await page.locator('#assignment-heading').evaluate(heading => {
+    const box = heading.getBoundingClientRect();
+    const pageWidth = document.documentElement.getBoundingClientRect().width;
+    return Math.abs(box.x + box.width / 2 - pageWidth / 2) <= 1 && box.top > innerHeight / 4;
+  }));
   assert.equal(await page.locator('#assignment-workspace .course-item').count(), 2);
   await page.locator('#assignment-workspace .course-item').filter({ hasText: 'ELEC 425' }).click();
   await page.getByRole('heading', { name: 'Assignment 2 · Filter design', exact: true }).waitFor();
   assert.equal(await page.locator('#course').inputValue(), '103');
+  assert.equal(await page.locator('#course option:checked').textContent(), 'ELEC 425');
   assert.equal(await page.locator('#results').isVisible(), false);
   assert.match(await page.locator('.assignment-overview').textContent(), /No submissions in the cached response/);
   assert.match(await page.locator('[data-category="rubric"]').textContent(), /Validation/);
+  assert.equal(await page.locator('[data-category="rubric"] tbody tr').count(), 3);
   assert.match(await page.locator('[data-category="attachment"]').textContent(), /1 kHz/);
   assert.match(await page.locator('[data-category="feedback"]').textContent(), /Not retrieved/);
   assert.doesNotMatch(await page.locator('#assignment-workspace').textContent(), /Memory journal/);
   await page.screenshot({ path: '.dd2l/ui-assignment-desktop.png', fullPage: true });
   await page.locator('#prompt').fill('Am I ready to submit?');
   await page.locator('#prompt').press('Enter');
-  await page.getByText('SUBMISSION CHECK', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Submission check', exact: true }).waitFor();
   assert.equal(await page.locator('.assignment-card').first().getAttribute('data-category'), 'rubric');
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.ok(await page.locator('#search-form').evaluate(form => {
+    const bounds = form.getBoundingClientRect();
+    const prompt = form.querySelector('#prompt').getBoundingClientRect();
+    const course = form.querySelector('#course').getBoundingClientRect();
+    const model = form.querySelector('#model').getBoundingClientRect();
+    const pageWidth = document.documentElement.getBoundingClientRect().width;
+    return Math.abs(bounds.x + bounds.width / 2 - pageWidth / 2) <= 1 && prompt.right < course.left && course.right <= model.left;
+  }));
   await page.screenshot({ path: '.dd2l/ui-assignment-mobile.png', fullPage: true });
   await page.locator('#prompt').fill('Explain criterion three');
   await page.locator('#prompt').press('Enter');
-  await page.getByText('YOUR ASSIGNMENT', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
   assert.equal(await page.locator('.assignment-card').first().getAttribute('data-category'), 'rubric');
   await page.locator('#prompt').fill('assignment 99');
   await page.locator('#prompt').press('Enter');
   await page.getByRole('heading', { name: 'Assignment not found', exact: true }).waitFor();
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
   assert.equal(await page.locator('#assignment-workspace').isVisible(), false);
   await page.locator('#course').selectOption('');
   await page.setViewportSize({ width: 1280, height: 832 });
   await page.locator('#customize-widgets').click();
+  assert.equal(await page.locator('#widget-help').isVisible(), true);
   assert.equal(await page.locator('.widget-tools select').count(), 0);
   assert.equal(await page.getByRole('button', { name: /^Move Upcoming deadlines/ }).count(), 0);
   const cellWidth = ((await page.locator('#widget-grid').boundingBox()).width + 16) / 4;
@@ -168,16 +240,35 @@ try {
   await page.reload();
   await page.locator('#widget-deadlines.row-3').waitFor();
   await page.locator('#widget-deadlines.size-2x2').waitFor();
+  const savedSlots = await widgetSlots();
+  const failedRefresh = gate();
+  await page.route('**/api/home', async route => { await failedRefresh.promise; await route.fulfill({ status: 503 }); }, { times: 1 });
+  await page.locator('#refresh-widgets').click();
+  await placeholders.first().waitFor();
+  assert.deepEqual(await widgetSlots(), savedSlots);
+  assert.equal(await page.locator('#customize-widgets').isDisabled(), true);
+  failedRefresh.release();
+  await page.locator('#widget-deadlines.size-2x2.row-3').waitFor();
+  assert.equal(await page.locator('#refresh-widgets').isEnabled(), true);
+  assert.match(await page.locator('#widget-status').textContent(), /Could not refresh widgets/);
   await page.locator('#widget-shortcuts .shortcut-link').filter({ hasText: 'Assignment 3' }).click();
   await page.getByRole('heading', { name: 'Assignment 3 · Recursion', exact: true }).waitFor();
   assert.match(await page.locator('#assignment-workspace').textContent(), /Implement and test recursive functions/);
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
   await page.screenshot({ path: '.dd2l/ui-customized.png' });
   const searching = gate(); waits.set('/api/search', searching);
   await page.locator('#prompt').fill('recursion');
   await page.locator('#prompt').press('Enter');
   await page.locator('#busy .dot-loader').waitFor();
   assert.equal(await page.locator('#busy .dot-loader > span').count(), 25);
+  assert.equal(await page.locator('#busy .dot-loader').getAttribute('role'), 'status');
+  assert.equal(await page.locator('#busy .dot-loader > span').first().evaluate(dot => getComputedStyle(dot).animationName), 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const dotStyles = await page.locator('#busy .dot-loader > span').evaluateAll(dots => dots.map(dot => ({ name: getComputedStyle(dot).animationName, delay: getComputedStyle(dot).animationDelay })));
+  assert.ok(dotStyles.every(dot => dot.name === 'dot-origin-wave'));
+  assert.equal(dotStyles[6].delay, '0s');
+  assert.equal(dotStyles[24].delay, '1.44s');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   assert.equal(await page.locator('#search-form').getAttribute('aria-busy'), 'true');
   assert.equal(await page.locator('#send img').isVisible(), false);
   await page.screenshot({ path: '.dd2l/ui-dot-loading.png' });
@@ -187,24 +278,45 @@ try {
   assert.match(await page.locator('#result-list').textContent(), /Assignment 3/);
   assert.equal(await page.locator('.source a').count(), 0);
   await page.locator('#course').selectOption('102');
-  await page.locator('.empty').waitFor();
+  await page.getByRole('heading', { name: 'No search results' }).waitFor();
+  assert.ok(await page.locator('#results-title').evaluate(heading => heading.getBoundingClientRect().top > innerHeight / 4));
+  await page.locator('#empty-help summary').click();
+  await page.locator('#empty-help[open] p').waitFor();
+  assert.ok(await page.locator('#empty-help p').evaluate(element => element.getBoundingClientRect().left >= 0));
   const panelRead = gate(); waits.set('/api/courses', panelRead);
-  await page.locator('#courses-nav').click();
+  await navigate('#courses-nav');
   await page.locator('#panel-loading .dot-loader').waitFor();
   waits.delete('/api/courses'); panelRead.release();
   await page.locator('.course-item').last().click();
   await page.locator('.source').first().waitFor();
+  assert.equal(await currentSection.getAttribute('id'), 'courses-nav');
   assert.match(await page.locator('#result-list').textContent(), /Memory/);
   assert.doesNotMatch(await page.locator('#result-list').textContent(), /Recursion/);
   await page.screenshot({ path: '.dd2l/ui-results.png' });
-  await page.locator('#settings-nav').click();
-  await page.getByText('Demo mode · fictional sample coursework.', { exact: false }).waitFor();
+  await page.locator('#nav-toggle').click();
+  assert.equal(await currentSection.isVisible(), true);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  assert.deepEqual(await settings.getByRole('heading', { level: 3 }).allTextContents(), ['Coursework', 'ChatGPT']);
+  const courseworkStatus = settings.getByText('Demo mode uses sample coursework.');
+  await courseworkStatus.waitFor();
+  assert.equal(await settings.getByRole('heading', { name: 'Coursework', exact: true }).evaluate(element => getComputedStyle(element).fontWeight), '700');
+  assert.equal(await courseworkStatus.evaluate(async element => {
+    const { fontWeight, fontSize, fontFamily } = getComputedStyle(element);
+    const [face] = await document.fonts.load(`${fontWeight} ${fontSize} ${fontFamily}`);
+    return face?.status === 'loaded' ? face.weight : null;
+  }), '400');
+  await settings.getByText('ChatGPT is unavailable in demo mode.').waitFor();
+  assert.equal(await settings.getByRole('button', { name: 'Continue with ChatGPT' }).count(), 0);
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#panel').isVisible(), false);
-  await page.locator('#new-chat').click();
+  assert.equal(await currentSection.getAttribute('id'), 'settings-nav');
+  await navigate('#new-chat');
+  assert.equal(await currentSection.getAttribute('id'), 'search-nav');
   assert.equal(await page.locator('#results').isVisible(), false);
   assert.equal(await page.locator('#prompt').inputValue(), '');
   await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await footer.isVisible(), true);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: '.dd2l/ui-mobile.png' });
   const touchPage = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
@@ -233,7 +345,12 @@ try {
   assert.equal(await page.locator('#busy .dot-loader').count(), 0);
   await page.unroute('**/api/search?**');
   // Mock only the provider boundary; exercise mode selection and explicit submission.
-  await page.route('**/api/llm/status', route => route.fulfill({ json: { active: 'account', accounts: [{ id: 'account', label: 'Student · workspace', connected: true }] } }));
+  let activeAccount = 'account';
+  const accounts = [
+    { id: 'account', label: 'Student', connected: true },
+    { id: 'other', label: 'Second account', connected: true },
+  ];
+  await page.route('**/api/llm/status', route => route.fulfill({ json: { active: activeAccount, accounts } }));
   await page.route('**/api/llm/models', route => route.fulfill({ json: { models: [{ id: 'model', name: 'Available model' }] } }));
   let aiCalls = 0;
   let answerText = '<script>untrusted</script> Recursion [1].';
@@ -260,10 +377,10 @@ try {
   await page.reload();
   await page.locator('#model option[value="model"]').waitFor({ state: 'attached' });
   assert.equal(await page.locator('#model').inputValue(), 'model');
-  assert.equal(await page.locator('#model-sharing').isVisible(), true);
+  assert.equal(await page.locator('.home').getByText(/read-only Brightspace discovery/).count(), 0);
   assert.equal(aiCalls, 0);
   await page.locator('#model').selectOption('');
-  assert.equal(await page.locator('#model-sharing').isVisible(), false);
+  assert.equal(await adaptiveHint.count(), 0);
   assert.equal(await page.locator('#ai-controls, #ask-ai, #ai-consent').count(), 0);
   await page.locator('#prompt').fill('recursion');
   await page.locator('#prompt').press('Enter');
@@ -271,7 +388,6 @@ try {
   assert.equal(aiCalls, 0);
   await page.locator('#model').selectOption('model');
   assert.equal(aiCalls, 0);
-  assert.equal(await page.locator('#model-sharing').isVisible(), true);
   await page.screenshot({ path: '.dd2l/ui-model-mobile.png' });
   await page.locator('#send').click();
   await page.locator('#ai-answer').waitFor({ state: 'visible' });
@@ -335,8 +451,7 @@ try {
   await page.locator('#prompt').press('Enter');
   await page.locator('#result-list .source').first().waitFor();
   assert.equal(aiCalls, 4);
-  assert.equal(await page.locator('#model-sharing').isVisible(), false);
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
   await page.screenshot({ path: '.dd2l/ui-local-search-mobile.png' });
   let workspaceCalls = 0;
   const taskSource = { id: 'memory-source', title: 'Memory and retrieval', category: 'content', courseName: 'PSYC 100',
@@ -394,19 +509,66 @@ try {
   assert.equal(workspaceCalls, 3);
   assert.equal(await page.locator('#assignment-workspace').isVisible(), true);
   assert.equal(await page.locator('#ai-answer').isVisible(), false);
-  await page.locator('#new-chat').click();
+  await navigate('#new-chat');
+  const assignmentChoice = { id: '202', course: '103', title: 'Assignment 2 · Filter design', courseName: 'ELEC 425' };
+  await page.route('**/api/llm/answer', route => {
+    const { assignment } = route.request().postDataJSON();
+    return route.fulfill({ json: { workspace: { ...adaptiveWorkspace,
+      question: assignment ? 'What would you like to work on first?' : 'Which Assignment 2?',
+      choices: assignment ? [] : [assignmentChoice, { id: '203', course: '102', title: 'Assignment 2 · Memory journal', courseName: 'PSYC 100' }] }, sources: [] } });
+  });
+  await page.locator('#prompt').fill('Help with assignment 2');
+  await page.locator('#prompt').press('Enter');
+  await page.getByRole('heading', { name: 'Which assignment?', exact: true }).waitFor();
+  assert.equal(await page.locator('#assignment-workspace .assignment-card').count(), 0);
+  const [choiceRequest] = await Promise.all([
+    page.waitForRequest(request => request.url().endsWith('/api/llm/answer')),
+    page.getByRole('button', { name: /Filter design/ }).press('Enter'),
+  ]);
+  assert.equal(choiceRequest.postDataJSON().assignment, '202');
+  assert.equal(choiceRequest.postDataJSON().course, '103');
+  await page.getByRole('heading', { name: 'What would you like to work on first?' }).waitFor();
+  await navigate('#new-chat');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator('#settings-nav').click();
-  await page.getByRole('button', { name: 'Continue with ChatGPT', exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Sign out of active ChatGPT account' }).waitFor();
+  const settingsStatus = gate();
+  await page.route('**/api/status', async route => {
+    await settingsStatus.promise;
+    const response = await route.fetch();
+    const status = await response.json();
+    await route.fulfill({ response, json: { ...status, demo: false, state: { state: 'needs_login' } } });
+  });
+  await navigate('#settings-nav');
+  await settings.getByRole('button', { name: 'Add ChatGPT account' }).waitFor();
+  await settings.getByText(/retrieved excerpts with OpenAI\. The model can request read-only Brightspace discovery/).waitFor();
+  assert.equal(await settings.getByText('Demo mode uses sample coursework.').isVisible(), true);
+  settingsStatus.release();
+  await settings.getByText('School sign-in required to resume updates.').waitFor();
+  const setupCommand = settings.getByText('npx @ivanbard/dd2l setup', { exact: true });
+  assert.equal(await setupCommand.isVisible(), false);
+  await settings.getByText('How to sign in', { exact: true }).click();
+  await setupCommand.waitFor();
+  await settings.getByText('How to sign in', { exact: true }).click();
+  const student = settings.getByRole('group', { name: 'Student', exact: true });
+  const other = settings.getByRole('group', { name: 'Second account' });
+  await student.getByRole('button', { name: 'Disconnect' }).waitFor();
+  assert.equal(await student.getByRole('button', { name: 'Use this account' }).count(), 0);
   const accountChange = gate();
-  await page.route('**/api/llm/select', async route => { await accountChange.promise; await route.fulfill({ json: {} }); });
-  await page.getByRole('button', { name: 'Use this account', exact: true }).click();
+  await page.route('**/api/llm/select', async route => {
+    assert.deepEqual(route.request().postDataJSON(), { id: 'other' });
+    await accountChange.promise;
+    activeAccount = 'other';
+    await route.fulfill({ json: {} });
+  });
+  await other.getByRole('button', { name: 'Use this account' }).click();
   await page.locator('.account-action .dot-loader').waitFor();
   assert.equal(await page.locator('.account-action .dot-loader > span').count(), 25);
+  assert.equal(await student.getByRole('button', { name: 'Disconnect' }).isDisabled(), true);
   accountChange.release();
-  await page.getByRole('button', { name: 'Use this account', exact: true }).waitFor();
+  await other.getByRole('button', { name: 'Disconnect' }).waitFor();
+  await student.getByRole('button', { name: 'Use this account' }).waitFor();
   await page.locator('#panel-loading .dot-loader').waitFor({ state: 'hidden' });
+  assert.ok(await settings.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
+  await page.unroute('**/api/status');
   callbackServer = createUiServer({ llm: { callback: async params => {
     if (params.get('state') === 'failed') throw new Error('Sign-in failed');
     return { first: params.get('state') === 'first' };
@@ -437,4 +599,5 @@ try {
   await browser?.close();
   if (callbackServer) await new Promise(resolve => callbackServer.close(resolve));
   await new Promise(resolve => server.close(resolve));
+  mock.timers.reset();
 }
