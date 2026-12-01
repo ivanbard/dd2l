@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { readInventory, searchInventory, homeInventory } from './ui-data.mjs';
+import { readInventory, searchInventory, homeInventory, shortcutInventory } from './ui-data.mjs';
 import { demoInventory } from './ui-demo.mjs';
 import { ChatGPT } from './llm.mjs';
 import { assignmentWorkspace } from './assignment-workspace.mjs';
@@ -141,13 +141,14 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
       }
       if (req.method !== 'GET') { send(405, { error: 'This route is read-only.' }); return; }
       if (url.pathname.startsWith('/api/')) {
-        if (!['/api/status', '/api/courses', '/api/search', '/api/home', '/api/source', '/api/workspace-sources'].includes(url.pathname)) { send(404, { error: 'Not found.' }); return; }
+        if (!['/api/status', '/api/courses', '/api/search', '/api/home', '/api/home/shortcuts', '/api/source', '/api/workspace-sources'].includes(url.pathname)) { send(404, { error: 'Not found.' }); return; }
         const query = url.searchParams.get('q') || '';
         const course = url.searchParams.get('course') || '';
         const assignment = url.searchParams.get('assignment') || '';
         if (assignment && (!/^\d+$/.test(assignment) || !course)) { send(400, { error: 'Invalid assignment context.' }); return; }
         if (query.length > 500 || (course && !/^\d+$/.test(course))) { send(400, { error: 'Use a query of at most 500 characters and a valid course.' }); return; }
-        const inventory = demo ? demoInventory() : readInventory(inventoryPath);
+        const view = url.pathname === '/api/courses' ? 'courses' : url.pathname === '/api/home' ? 'home' : undefined;
+        const inventory = demo ? demoInventory() : readInventory(inventoryPath, view);
         if (course && !inventory.courses.some(item => item.id === course)) { send(404, { error: 'Course is not available in this inventory.' }); return; }
         if (url.pathname === '/api/workspace-sources') {
           const ids = (url.searchParams.get('ids') || '').split(',');
@@ -170,7 +171,8 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
           courseCount: inventory.courses.length, sourceCount: inventory.sources.length,
           lastSuccess: inventory.sources.map(source => source.lastSuccess).filter(Boolean).sort().at(-1) || null });
         else if (url.pathname === '/api/home') send(200, { ...homeInventory(inventory), demo });
-        else if (url.pathname === '/api/courses') send(200, { courses: inventory.courses });
+        else if (url.pathname === '/api/home/shortcuts') send(200, shortcutInventory(inventory));
+        else if (view === 'courses') send(200, { courses: inventory.courses, demo, scope: workspaceScope(inventory) });
         else send(200, { ...searchInventory(inventory, query, course), workspace: query ? assignmentWorkspace(inventory, query, course, assignment) : null, demo });
         return;
       }

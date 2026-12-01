@@ -20,7 +20,8 @@ const refreshWidgets = createWidgets(async (course, title) => {
   $('prompt').value = title;
   search(!title);
 });
-let status;
+let demo = false;
+let courseworkStatus;
 let courses = [];
 let request;
 let aiRequest;
@@ -93,7 +94,7 @@ async function refreshSavedWork() {
         $('course').value = fresh.course; canvasSources = data.sources;
         showAssignment({ kind: 'task', title: fresh.program.title, goal: fresh.context.goal, question: '', context: fresh.context,
           catalogueCount: data.sources.length, total: data.sources.length, sections: [{ title: 'Sources', purpose: 'Accessible coursework for this saved workspace.',
-            sources: data.sources.map(source => ({ ...source, text: source.excerpt })) }] }, status.demo);
+            sources: data.sources.map(source => ({ ...source, text: source.excerpt })) }] }, demo);
         canvas.render(fresh.program, data.sources, fresh.state, fresh.program);
         showCanvas(fresh.program); notice();
       } catch (error) { if (error.name !== 'AbortError') notice(error.message); }
@@ -209,7 +210,7 @@ async function askAI() {
     if (aiRequest !== current) return;
     showResultsMode();
     if (data.workspace) {
-      showAssignment(data.workspace, status?.demo || false);
+      showAssignment(data.workspace, demo);
       const stopped = data.workspace.research?.find(item => item.message);
       if (stopped && !data.workspace.question && !data.components && !data.canvas) notice(stopped.message);
       if (data.workspace.kind === 'task') taskContext.summary = JSON.stringify({
@@ -329,17 +330,20 @@ function date(value) {
 }
 
 async function load() {
-  [status, { courses }] = await Promise.all([api('/api/status'), api('/api/courses')]);
-  if (storedScope !== status.scope) {
+  const cached = await api('/api/courses');
+  ({ courses, demo } = cached);
+  const { scope } = cached;
+  if (storedScope !== scope) {
     if (storedScope !== undefined) { canvas.clear(); draftRecord = undefined; taskContext = undefined; $('canvas-workspace').hidden = true; }
-    storedScope = status.scope;
+    storedScope = scope;
     workspaceStore = storedScope ? createWorkspaceStore(storedScope) : undefined;
+    courseworkStatus = undefined;
   }
   await refreshSavedWork().catch(error => notice(error.message));
   const selected = $('course').value;
   $('course').replaceChildren(new Option('All courses', ''), ...courseOptions(courses));
   if (courses.some(course => course.id === selected)) $('course').value = selected;
-  $('demo-badge').hidden = !status.demo;
+  $('demo-badge').hidden = !demo;
   if (!courses.length) notice('No cached courses yet. If setup or start is running, collection is in progress. Otherwise run npx @ivanbard/dd2l setup (npm run setup from source).');
 }
 
@@ -484,15 +488,15 @@ async function showCourseworkSettings(section, accountStatus) {
     if (syncState === 'needs_login') info.append(element('p', 'School sign-in required to resume updates.'));
     summary.textContent = syncState === 'needs_login' ? 'How to sign in' : 'How to update coursework';
   };
-  if (status) {
-    render(status);
-    await accountStatus;
-  } else info.append(element('p', 'Checking coursework status…'));
+  if (courseworkStatus) render(courseworkStatus);
+  else if (demo) render({ demo });
+  else info.append(element('p', 'Checking coursework status…'));
+  await accountStatus;
   if (!section.isConnected || !$('panel').open) return;
   try {
     const current = await api('/api/status');
     if (!section.isConnected) return;
-    status = current;
+    courseworkStatus = current;
     render(current);
   } catch {
     info.replaceChildren(element('p', 'Could not load coursework status. Reopen Settings to try again.'));

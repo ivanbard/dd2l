@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { request as httpRequest } from 'node:http';
 import { createUiServer } from '../src/ui-server.mjs';
-import { projectInventory, readInventory, searchInventory } from '../src/ui-data.mjs';
+import { homeInventory, projectInventory, readInventory, searchInventory } from '../src/ui-data.mjs';
 import { demoInventory } from '../src/ui-demo.mjs';
 import { Store } from '../src/store.mjs';
 
@@ -60,14 +60,35 @@ test('live inventory is read-only and reflects sync revocations and missing cach
     const enrollments = { complete: true, data: [{ OrgUnit: { Id: 42, Name: 'Test course' }, Access: { CanAccess: true } }] };
     store.commit({ Identifier: 7 }, 'https://example.test', [
       { key: 'enrollments', category: 'enrollments', outcome: 'available', ...enrollments },
-      { key: 'file', category: 'content_file', course: '42', outcome: 'available', data: { text: 'memory sample' } },
+      { key: 'file', category: 'content_file', course: '42', outcome: 'available', data: { base64: 'ZmlsZQ==', text: 'memory sample' } },
+      { key: 'assignments', category: 'assignments', course: '42', outcome: 'available', data: [
+        { Id: 1, Name: 'Report', DueDate: '2099-01-01' }, { Id: 2, Name: 'Hidden report', DueDate: '2099-01-01' },
+      ] },
+      { key: '/dropbox/folders/2/detail', category: 'assignment_detail', course: '42', outcome: 'available', data: { IsHidden: true } },
+      { key: '/dropbox/folders/2/calendar', category: 'calendar', course: '42', outcome: 'available',
+        data: { Title: 'Hidden event', DueDate: '2099-01-01' } },
+      { key: 'news', category: 'announcements', course: '42', outcome: 'available', data: { Title: 'Course news' } },
     ], {}, enrollments);
     const before = store.resource('file');
-    assert.equal(searchInventory(readInventory(path), 'memory').total, 1);
-    assert.equal(readInventory(path).sources[0].url, 'https://example.test/d2l/home/42');
+    const full = readInventory(path);
+    assert.equal(searchInventory(full, 'memory').total, 1);
+    assert.equal(full.sources.find(source => source.resourceKey === 'file').url, 'https://example.test/d2l/home/42');
+    const coursesOnly = readInventory(path, 'courses');
+    assert.deepEqual(coursesOnly.courses, full.courses);
+    assert.equal(coursesOnly.scope, full.scope);
+    assert.deepEqual(coursesOnly.sources, []);
+    const widgets = readInventory(path, 'home');
+    assert.ok(widgets.sources.every(source => source.category !== 'content_file'));
+    assert.deepEqual(homeInventory(widgets), homeInventory(full));
+    assert.doesNotMatch(JSON.stringify(homeInventory(widgets)), /Hidden event/);
     assert.deepEqual(store.resource('file'), before);
-    store.commit({ Identifier: 7 }, 'https://example.test', [], {}, { complete: true, data: [] });
+    const revoked = { complete: true, data: [] };
+    store.commit({ Identifier: 7 }, 'https://example.test', [
+      { key: 'enrollments', category: 'enrollments', outcome: 'available', ...revoked },
+    ], {}, revoked);
     assert.equal(searchInventory(readInventory(path), 'memory').total, 0);
+    assert.deepEqual(readInventory(path, 'courses').courses, []);
+    assert.deepEqual(homeInventory(readInventory(path, 'home')).announcements, []);
   } finally { store.close(); }
 });
 
@@ -77,15 +98,21 @@ test('local HTTP boundary rejects foreign sites, writes, invalid input and file 
   t.after(() => new Promise(resolve => server.close(resolve)));
   const get = (path, options) => fetch(`http://127.0.0.1:${server.address().port}${path}`, options);
   const status = await get('/api/status');
-  assert.equal((await status.json()).demo, true);
+  const { demo, scope } = await status.json();
+  assert.equal(demo, true);
   assert.equal(status.headers.get('cache-control'), 'no-store');
   assert.match(status.headers.get('content-security-policy'), /frame-ancestors 'none'/);
-  assert.equal((await get('/api/courses')).status, 200);
+  const courses = await (await get('/api/courses')).json();
+  assert.deepEqual(courses, { demo, scope, courses: demoInventory().courses });
   const home = await (await get('/api/home')).json();
   assert.equal(home.demo, true);
   assert.equal(home.scope, 'demo');
   assert.equal(home.announcements[0].title, 'Midterm review session');
-  assert.ok(home.sources.every(source => !('text' in source)));
+  assert.equal(Object.hasOwn(home, 'sources'), false);
+  const shortcuts = await (await get('/api/home/shortcuts')).json();
+  assert.equal(shortcuts.scope, home.scope);
+  assert.ok(shortcuts.sources.some(source => source.title === 'Assignment 3 · Recursion'));
+  assert.ok(shortcuts.sources.every(source => !('text' in source)));
   assert.equal((await get('/widgets.js')).status, 200);
   assert.equal((await get('/widget-layout.js')).status, 200);
   assert.equal((await (await get('/api/search?q=recursion')).json()).total, 1);
