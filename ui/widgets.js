@@ -1,5 +1,4 @@
 import { defaults, fits, firstSpace, restore, sizes } from './widget-layout.js';
-import { startLoading } from './loading.js';
 
 const $ = id => document.getElementById(id);
 const names = { deadlines: 'Upcoming deadlines', announcements: 'Class announcements', shortcuts: 'Your shortcuts' };
@@ -18,7 +17,9 @@ const button = (label, action, cls) => {
 const date = value => new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 export function createWidgets(browse) {
-  let data, layout = [], pins = [], editing = false, storageKey;
+  const grid = $('widget-grid');
+  const actions = [$('refresh-widgets'), $('customize-widgets'), $('add-widget')];
+  let data, layout = defaults(), pins = [], editing = false, storageKey;
   const message = text => { $('widget-status').textContent = text; };
   function save() {
     try { localStorage.setItem(storageKey, JSON.stringify({ layout, pins })); }
@@ -155,18 +156,23 @@ export function createWidgets(browse) {
     if (detail) row.append(node('span', detail));
     return row;
   }
-  function render() {
-    if (!data) return;
-    const grid = $('widget-grid');
+  function render(loading = false) {
     grid.replaceChildren();
+    if (!data && !loading) return;
     grid.classList.toggle('editing', editing);
     $('customize-widgets').textContent = editing ? 'Done' : 'Customize';
     $('customize-widgets').setAttribute('aria-pressed', String(editing));
     $('add-widget').hidden = !editing;
-    $('widget-help').textContent = editing ? 'Drag a widget to move it. Drag its edges or corners to resize. Arrow keys move a focused widget; Shift + arrows resize. Escape cancels a drag. Changes save automatically.' : 'From your cached coursework · Select an item to browse its source.';
+    $('widget-help').hidden = !editing;
     for (const widget of [...layout].sort((a, b) => a.y - b.y || a.x - b.x)) {
-      const tile = node('article', undefined, `widget widget-${widget.type} col-${widget.x} row-${widget.y} size-${widget.size}`);
+      const tile = node(loading ? 'div' : 'article');
       place(tile, widget);
+      if (loading) {
+        tile.classList.add('widget-placeholder');
+        tile.setAttribute('aria-hidden', 'true');
+        grid.append(tile);
+        continue;
+      }
       tile.id = `widget-${widget.type}`;
       tile.tabIndex = -1;
       tile.setAttribute('aria-label', names[widget.type]);
@@ -174,11 +180,6 @@ export function createWidgets(browse) {
       edition.append(node('span', { deadlines: '01 / PLANNER', announcements: '02 / BULLETIN', shortcuts: '03 / COLLECTION' }[widget.type]), node('span', 'dd2l'));
       const mark = node('div', undefined, 'widget-mark');
       mark.setAttribute('aria-hidden', 'true');
-      if (widget.type === 'deadlines') {
-        const due = data.deadlines[0]?.dueDate;
-        mark.append(node('span', due ? new Date(due).toLocaleDateString([], { day: '2-digit' }) : '—'),
-          node('small', due ? new Date(due).toLocaleDateString([], { month: 'short' }).toUpperCase() : 'NO DUE DATE'));
-      }
       tile.append(edition, mark);
       const header = node('header', undefined, 'widget-header');
       header.append(node('h3', names[widget.type]));
@@ -221,7 +222,7 @@ export function createWidgets(browse) {
       if (editing) customize(tile, widget);
       grid.append(tile);
     }
-    if (!layout.length) grid.append(node('p', 'Your homescreen is clear. Choose Add widget to get started.', 'widget-empty'));
+    if (!layout.length && !loading) grid.append(node('p', 'Your homescreen is clear. Choose Add widget to get started.', 'widget-empty'));
   }
   $('customize-widgets').addEventListener('click', () => { editing = !editing; render(); });
   $('add-widget').addEventListener('click', () => choose('Add a widget', Object.entries(names)
@@ -231,8 +232,10 @@ export function createWidgets(browse) {
     layout.push(widget); save(); render();
   }));
   return async function refresh() {
-    const finish = startLoading($('widget-loading'), 'Refreshing coursework widgets');
-    $('refresh-widgets').disabled = true;
+    for (const action of actions) action.disabled = true;
+    grid.setAttribute('aria-busy', 'true');
+    render(true);
+    message('Loading coursework widgets…');
     try {
       const response = await fetch('/api/home');
       if (!response.ok) throw new Error('Could not refresh widgets. Try again.');
@@ -245,8 +248,12 @@ export function createWidgets(browse) {
         pins = stored?.pins || next.courses.slice(0, 2).map(c => `course:${c.id}`);
         storageKey = key;
       }
-      data = next; render(); message('Widgets updated from the local cache.');
+      data = next; message('Widgets updated from the local cache.');
     } catch (error) { message(error.message); }
-    finally { finish(); $('refresh-widgets').disabled = false; }
+    finally {
+      grid.removeAttribute('aria-busy');
+      for (const action of actions) action.disabled = false;
+    }
+    render();
   };
 }

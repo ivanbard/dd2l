@@ -14,10 +14,9 @@
   <button id="nav-toggle" class="nav-toggle" type="button" popovertarget="navigation-menu" aria-label="Navigation" title="Navigation"><img src="/assets/logo.svg" alt="" width="30" height="30"></button>
   <nav id="navigation-menu" popover aria-label="Main navigation">
       <button class="icon-button" id="new-chat" type="button" title="New search" aria-label="New search"><img src="/assets/new-chat.svg" alt="" width="16" height="16"></button>
-      <button class="icon-button" id="search-nav" type="button" title="Search coursework" aria-label="Search coursework"><img src="/assets/search.svg" alt="" width="16" height="16"></button>
+      <button class="icon-button" id="search-nav" type="button" title="Search coursework" aria-label="Search coursework" aria-current="true"><img src="/assets/search.svg" alt="" width="16" height="16"></button>
       <button class="icon-button" id="courses-nav" type="button" title="Courses" aria-label="Courses"><img src="/assets/courses.svg" alt="" width="16" height="16"></button>
-      <button class="icon-button" id="settings-nav" type="button" title="Connection status" aria-label="Connection status"><img src="/assets/settings.svg" alt="" width="16" height="16"></button>
-      <button class="profile" id="profile" type="button" title="Local profile" aria-label="Local profile"><img src="/assets/avatar.svg" alt="" width="40" height="40"><span>U</span></button>
+      <button class="icon-button" id="settings-nav" type="button" title="Settings" aria-label="Settings"><img src="/assets/settings.svg" alt="" width="16" height="16"></button>
   </nav>
   <span id="demo-badge" class="demo-badge" hidden>Demo · sample coursework</span>
   <main id="workspace" class="workspace">
@@ -31,23 +30,19 @@
         </div>
         <div class="composer-footer">
           <label class="sr-only" for="course">Course</label>
-          <select id="course" name="course"><option value="">All courses</option></select>
-          <span id="course-loading" class="loading-slot"></span>
+          <select id="course" name="course" disabled><option value="">All courses</option></select>
           <label class="sr-only" for="model">Search mode or model</label>
-          <select id="model" name="model" aria-describedby="search-help"><option value="">Local search</option></select>
-          <span id="model-loading" class="loading-slot"></span>
+          <select id="model" name="model" aria-describedby="search-help" disabled><option value="">Local search</option></select>
         </div>
         <span id="search-help" class="sr-only">Select a ChatGPT model for an adaptive workspace around any coursework goal. Local search uses keywords and assignment matching.</span>
       </form>
-      <p id="model-sharing" class="model-sharing" hidden>Adaptive workspace · The model can request read-only Brightspace discovery. Sending shares your goal, draft, workspace progress, course previews and retrieved excerpts with OpenAI.</p>
-      <p id="adaptive-help" class="model-sharing">For adaptive workspaces, connect ChatGPT in Settings and select a model. Local search uses keyword matching.</p>
       <p id="notice" class="notice" role="status" hidden></p>
     </section>
     <section id="home-widgets" class="home-widgets" aria-labelledby="widgets-heading">
-      <div class="widgets-heading"><div><p class="eyebrow">YOUR SPACE</p><h2 id="widgets-heading">At a glance <span id="widget-loading" class="loading-slot"></span></h2></div>
+      <div class="widgets-heading"><div><p class="eyebrow">YOUR SPACE</p><h2 id="widgets-heading">At a glance</h2></div>
         <div class="widget-actions"><button id="refresh-widgets" type="button">Refresh cache view</button><button id="add-widget" type="button" hidden>+ Add widget</button><button id="customize-widgets" type="button" aria-pressed="false">Customize</button></div>
       </div>
-      <p id="widget-help" class="widget-help">From your cached coursework.</p>
+      <p id="widget-help" class="widget-help" hidden>Drag a widget to move it. Drag its edges or corners to resize. Arrow keys move a focused widget; Shift + arrows resize. Escape cancels a drag. Changes save automatically.</p>
       <div id="widget-grid" class="widget-grid"></div>
       <p id="widget-status" class="widget-status" role="status"></p>
     </section>
@@ -80,6 +75,9 @@
     </details>
     </div>
   </main>
+  <footer class="home-footer">
+    <img src="/assets/wordmark.png" alt="dd2l" width="528" height="168">
+  </footer>
   <dialog id="panel" aria-labelledby="panel-title">
     <header><h2 id="panel-title"></h2><span id="panel-loading" class="loading-slot"></span><button id="close-panel" type="button" aria-label="Close panel">×</button></header>
     <div id="panel-body"></div>

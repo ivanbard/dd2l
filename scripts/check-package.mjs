@@ -7,7 +7,7 @@ export function checkPackage(files) {
   for (const required of ['package.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
     'bin/dd2l.mjs', 'src/cli.mjs', 'src/app-runner.mjs', 'src/ui-server.mjs',
     'src/windows-ocr.ps1', 'src/pdf-worker.mjs', 'ui/index.html', 'ui/app.js',
-    'ui/style.css', 'ui/typography.css', 'ui/assets/manrope-semibold.woff2', 'ui/assets/manrope-bold.woff2',
+    'ui/style.css', 'ui/typography.css', 'ui/assets/manrope-regular.woff2', 'ui/assets/manrope-semibold.woff2', 'ui/assets/manrope-bold.woff2',
     'ui/assets/manrope-OFL.txt', 'ui/assets/LUCIDE-LICENSE.txt',
     'ui/assets/workspace.js', 'ui/assets/workspace.css', 'ui/assets/workspace-LICENSE.txt']) {
     assert.ok(paths.has(required), `Package is missing ${required}`);

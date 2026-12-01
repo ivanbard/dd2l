@@ -61,7 +61,7 @@ Run `npm start -- --help` for commands and `npm test` for the focused checks.
 npm run ui
 ```
 
-Open the printed [local URL](http://127.0.0.1:4173). The home screen implements the [Figma Home design](https://www.figma.com/design/ASr0dnwupPLbXmeT1AiPGg/dd2l?node-id=1-3): prompt, course selector, sidebar and profile. Search finds keyword matches in cached course materials and displays source excerpts with retrieval dates and stale-cache labels. Courses opens a material browser; Settings and Profile show connection status and refresh instructions. The source link opens the course in onQ using your normal browser sign-in.
+Open the printed [local URL](http://127.0.0.1:4173). The home screen includes a prompt, course selector, and navigation menu. Search finds keyword matches in cached course materials and displays source excerpts with retrieval dates and stale-cache labels. Courses opens a material browser. Settings shows coursework updates and lets you manage your ChatGPT connection. The source link opens the course in onQ using your normal browser sign-in.
 
 Local search reads the existing inventory without changing it or loading school credentials. Run `npm run audit -- --all` or keep `npm run sync -- --all` running separately to collect data. Each search reads the current cache. Only courses confirmed accessible in cached enrollments are shown; unavailable material stays unavailable, and coverage is limited to what the connector has collected. The mode dropdown uses an available ChatGPT model when connected, or **Local search** otherwise. Local search matches keywords; submitting with a connected model builds a workspace around your goal.
 
@@ -73,11 +73,11 @@ Layouts and up to 20 shortcut references save in browser local storage, separate
 
 ### Use your ChatGPT plan
 
-In the live UI, open Settings or Profile and choose **Continue with ChatGPT**.
+In the live UI, open Settings and choose **Continue with ChatGPT**.
 Complete registration and plan-use consent on OpenAI's website, then return to
-dd2l. No API key is needed. An available connected model is selected by default;
-the sharing notice identifies AI mode. Sending a prompt starts a request;
-loading the app, typing and changing models never send coursework. Choose
+dd2l. No API key is needed. An available connected model is selected by default.
+The ChatGPT section in Settings explains what AI requests share. Sending a prompt
+starts a request. Loading the app, typing and changing models never send coursework. Choose
 **Local search** for local keyword retrieval and assignment views. New search
 clears workspace context and restores the connected model default.
 
@@ -125,7 +125,7 @@ origin. Saved work survives reloads and is specific to this browser profile and 
 site origin (including port). It remains on the device after school logout; delete
 it in **Saved work** or clear this site's browser data to remove it. Browser storage
 is not DPAPI-encrypted. Sending a model follow-up shares the current draft, notes and
-progress under the sharing notice. Export drafts as text before clearing browser data.
+progress with OpenAI. Export drafts as text before clearing browser data.
 
 Reopening saved work revalidates source access before displaying its generated plan.
 Draft export remains available if sources are revoked. IndexedDB transactions check

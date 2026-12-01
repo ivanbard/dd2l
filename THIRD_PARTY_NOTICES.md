@@ -9,7 +9,7 @@ Navigation and workspace icons come from [Lucide](https://lucide.dev) 0.468.0 (s
 
 # UI fonts
 
-dd2l bundles [Manrope Semibold and Bold](https://github.com/googlefonts/manrope/tree/6f81ebecdf65e4463b798cc07b16a4f8d5216917)
+dd2l bundles [Manrope Regular, Semibold, and Bold](https://github.com/googlefonts/manrope/tree/6f81ebecdf65e4463b798cc07b16a4f8d5216917)
 under the [SIL Open Font License 1.1](ui/assets/manrope-OFL.txt).
 
 # Dot-matrix loading indicator

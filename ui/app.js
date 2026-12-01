@@ -8,6 +8,7 @@ import { createWorkspaceStore, exportWorkspaceDraft } from './workspace-storage.
 
 const $ = id => document.getElementById(id);
 const home = document.querySelector('.home');
+const navigation = $('navigation-menu');
 const canvas = createWorkspace($('canvas-host'), notice, saveWorkspace, exportWorkspaceDraft);
 let workspaceStore, storedScope, draftRecord, pendingSaves = 0, saveQueue = Promise.resolve();
 const unsavedWork = new Map();
@@ -142,31 +143,25 @@ async function aiAction(action, body = {}, signal) {
 }
 
 async function loadAI() {
-  const finish = startLoading($('model-loading'), 'Loading models');
-  try {
-    clearAnswer();
-    $('model').replaceChildren(new Option('Local search', ''));
-    defaultModel = '';
-    updateComposer();
-    const connection = await api('/api/llm/status');
-    if (connection.active) {
-      const { models } = await api('/api/llm/models');
-      const group = element('optgroup');
-      group.label = 'ChatGPT';
-      group.append(...models.map(m => new Option(m.name, m.id)));
-      $('model').append(group);
-      defaultModel = models[0]?.id || '';
-      $('model').value = defaultModel;
-    }
-    updateComposer();
-  } finally { finish(); }
+  clearAnswer();
+  $('model').replaceChildren(new Option('Local search', ''));
+  defaultModel = '';
+  updateComposer();
+  const connection = await api('/api/llm/status');
+  if (connection.active) {
+    const { models } = await api('/api/llm/models');
+    const group = element('optgroup');
+    group.label = 'ChatGPT';
+    group.append(...models.map(m => new Option(m.name, m.id)));
+    $('model').append(group);
+    defaultModel = models[0]?.id || '';
+    $('model').value = defaultModel;
+  }
+  updateComposer();
 }
 
 function updateComposer() {
   const model = $('model').value;
-  $('model-sharing').hidden = !model;
-  $('adaptive-help').hidden = !!model;
-  $('model').setAttribute('aria-describedby', model ? 'model-sharing' : 'adaptive-help');
   $('send').disabled = !$('prompt').value.trim() || !$('busy').hidden;
   $('send').setAttribute('aria-label', model ? `Ask ${$('model').selectedOptions[0].textContent}` : 'Search locally');
 }
@@ -196,6 +191,7 @@ function clearAnswer() {
 async function askAI() {
   if (!$('prompt').value.trim()) { notice('Enter a coursework question first.'); return; }
   if (!$('model').value) return search();
+  selectNavigation('search-nav');
   clearAnswer();
   const current = aiRequest = new AbortController();
   setBusy(true, 'Thinking…');
@@ -282,6 +278,13 @@ function notice(text = '') {
   $('notice').hidden = !text;
 }
 
+function selectNavigation(id) {
+  const current = navigation.querySelector('[aria-current]');
+  if (current?.id === id) return;
+  current?.removeAttribute('aria-current');
+  $(id).setAttribute('aria-current', 'true');
+}
+
 function showResultsMode(active = true) {
   const workspace = $('workspace');
   if (workspace.classList.contains('has-results') === active) return;
@@ -326,24 +329,22 @@ function date(value) {
 }
 
 async function load() {
-  const finish = startLoading($('course-loading'), 'Loading courses');
-  try {
-    [status, { courses }] = await Promise.all([api('/api/status'), api('/api/courses')]);
-    if (storedScope !== status.scope) {
-      if (storedScope !== undefined) { canvas.clear(); draftRecord = undefined; taskContext = undefined; $('canvas-workspace').hidden = true; }
-      storedScope = status.scope;
-      workspaceStore = storedScope ? createWorkspaceStore(storedScope) : undefined;
-    }
-    await refreshSavedWork().catch(error => notice(error.message));
-    const selected = $('course').value;
-    $('course').replaceChildren(new Option('All courses', ''), ...courseOptions(courses));
-    if (courses.some(course => course.id === selected)) $('course').value = selected;
-    $('demo-badge').hidden = !status.demo;
-    if (!courses.length) notice('No cached courses yet. If setup or start is running, collection is in progress. Otherwise run npx @ivanbard/dd2l setup (npm run setup from source).');
-  } finally { finish(); }
+  [status, { courses }] = await Promise.all([api('/api/status'), api('/api/courses')]);
+  if (storedScope !== status.scope) {
+    if (storedScope !== undefined) { canvas.clear(); draftRecord = undefined; taskContext = undefined; $('canvas-workspace').hidden = true; }
+    storedScope = status.scope;
+    workspaceStore = storedScope ? createWorkspaceStore(storedScope) : undefined;
+  }
+  await refreshSavedWork().catch(error => notice(error.message));
+  const selected = $('course').value;
+  $('course').replaceChildren(new Option('All courses', ''), ...courseOptions(courses));
+  if (courses.some(course => course.id === selected)) $('course').value = selected;
+  $('demo-badge').hidden = !status.demo;
+  if (!courses.length) notice('No cached courses yet. If setup or start is running, collection is in progress. Otherwise run npx @ivanbard/dd2l setup (npm run setup from source).');
 }
 
 function reset() {
+  selectNavigation('search-nav');
   clearAnswer();
   showAssignment(null);
   $('prompt').value = '';
@@ -381,6 +382,7 @@ async function search(browse = false) {
   clearAnswer();
   const query = $('prompt').value.trim();
   if (!browse && !query) return;
+  selectNavigation(browse ? 'courses-nav' : 'search-nav');
   request?.abort();
   const current = request = new AbortController();
   setBusy(true);
@@ -455,60 +457,139 @@ async function showCourses() {
   finally { finish(); }
 }
 
-async function showStatus() {
-  openPanel('Connection status');
-  const finish = startLoading($('panel-loading'), 'Loading connection status');
-  try {
-    await load();
-    $('panel-body').replaceChildren(
-      element('p', status.demo ? 'Demo mode · fictional sample coursework. No school account is connected to this view.' : 'Local inventory · read-only. Local search stays on this device. Sending with a ChatGPT model shares your request, course previews, selected materials and workspace progress with OpenAI.'),
-      element('p', `${status.courseCount} courses · ${status.sourceCount} searchable sources`),
-      element('p', `Connector: ${status.state?.state || 'Not synced'} · Last successful source: ${date(status.lastSuccess)}`),
-      element('p', 'Select a ChatGPT model to build adaptive workspaces around your goals. Local mode uses keyword matching and assignment records. Missing sources and access restrictions mean coverage may be incomplete.'),
-      element('p', 'Setup and start collect coursework automatically while the terminal stays open.'),
-      element('p', 'If sign-in has expired, stop the app and run npx @ivanbard/dd2l setup (npm run setup from source). For later launches use npx @ivanbard/dd2l start (npm start -- start from source). Reopen Courses or search again to read the latest cache.'),
-    );
-    const connection = await api('/api/llm/status');
-    $('panel-body').append(element('h3', 'Use your ChatGPT plan'));
-    if (connection.disabled) { $('panel-body').append(element('p', 'Provider sign-in is disabled in demo mode. Start the live UI to connect ChatGPT.')); return; }
-    $('panel-body').append(element('p', 'Eligible workspace requests use your ChatGPT plan and its usage limits. Sending shares your request, course previews, selected materials and local workspace progress with OpenAI.'));
-    const action = (label, handler) => {
-      const button = element('button', label, 'account-action');
-      button.type = 'button';
-      button.addEventListener('click', async () => {
-        button.disabled = true;
-        const finishAction = startLoading(button, `${label} in progress`);
-        try { await handler(); } catch (error) { $('panel-body').append(element('p', error.message)); }
-        finally { finishAction(); button.disabled = false; }
-      });
-      $('panel-body').append(button);
-    };
-    for (const account of connection.accounts) {
-      $('panel-body').append(element('p', `${account.label}${account.id === connection.active ? ' · Active' : ''}`));
-      action(account.connected ? 'Use this account' : 'Continue with ChatGPT', async () => {
-        if (account.connected) { clearAnswer(); await aiAction('select', { id: account.id }); await loadAI(); await showStatus(); }
-        else location.assign((await aiAction('login', { id: account.id })).url);
-      });
-      if (account.connected) action('Sign in again to this account', async () => location.assign((await aiAction('login', { id: account.id })).url));
+async function showCourseworkSettings(section, accountStatus) {
+  const info = element('div');
+  const help = element('details');
+  const summary = element('summary');
+  const setup = element('p', 'To sign in to your school, close dd2l and run ');
+  setup.append(element('code', 'npx @ivanbard/dd2l setup'), ' (', element('code', 'npm run setup'), ' from the source folder).');
+  help.append(summary,
+    element('p', 'Keep the dd2l terminal open for automatic updates. Search again to see newly saved materials.'), setup);
+  help.hidden = true;
+  section.append(info, help);
+
+  const render = ({ demo, courseCount, sourceCount, lastSuccess, state }) => {
+    help.hidden = demo;
+    if (demo) {
+      info.replaceChildren(element('p', 'Demo mode uses sample coursework.'));
+      return;
     }
-    action('Continue with ChatGPT', async () => location.assign((await aiAction('login')).url));
-    if (connection.active) action('Sign out of active ChatGPT account', async () => {
-      clearAnswer();
-      const result = await aiAction('logout');
-      await loadAI();
-      await showStatus();
-      $('panel-body').append(element('p', result.message));
-    });
-    const usage = element('a', 'Manage usage in ChatGPT');
-    usage.href = 'https://chatgpt.com/settings/usage'; usage.target = '_blank'; usage.rel = 'noopener noreferrer';
-    $('panel-body').append(usage);
-  } catch (error) { $('panel-body').replaceChildren(element('p', error.message)); }
-  finally { finish(); }
+    info.replaceChildren(element('p', `${courseCount} ${courseCount === 1 ? 'course' : 'courses'} · ${sourceCount} searchable ${sourceCount === 1 ? 'item' : 'items'}`));
+    if (lastSuccess) info.append(element('p', `Latest material saved ${date(lastSuccess)}`));
+    else if (!sourceCount) info.append(element('p', 'No materials saved yet.'));
+
+    const syncState = state?.state;
+    if (syncState === 'syncing') info.append(element('p', 'Checking for coursework updates…'));
+    if (syncState === 'retry_wait') info.append(element('p', 'Coursework updates are paused.'));
+    if (syncState === 'needs_login') info.append(element('p', 'School sign-in required to resume updates.'));
+    summary.textContent = syncState === 'needs_login' ? 'How to sign in' : 'How to update coursework';
+  };
+  if (status) {
+    render(status);
+    await accountStatus;
+  } else info.append(element('p', 'Checking coursework status…'));
+  if (!section.isConnected || !$('panel').open) return;
+  try {
+    const current = await api('/api/status');
+    if (!section.isConnected) return;
+    status = current;
+    render(current);
+  } catch {
+    info.replaceChildren(element('p', 'Could not load coursework status. Reopen Settings to try again.'));
+  }
 }
 
-$('prompt').addEventListener('input', clearAnswer);
-$('navigation-menu').addEventListener('click', event => {
-  if (event.target.closest('button')) $('navigation-menu').hidePopover();
+async function showSettings(message) {
+  openPanel('Settings');
+  const coursework = element('section', undefined, 'settings-section');
+  const chatgpt = element('section', undefined, 'settings-section');
+  coursework.append(element('h3', 'Coursework'));
+  const pending = element('p', 'Checking your ChatGPT connection…');
+  pending.setAttribute('role', 'status');
+  chatgpt.append(element('h3', 'ChatGPT'), pending);
+  $('panel-body').append(coursework, chatgpt);
+  const accountStatus = api('/api/llm/status').catch(() => null);
+  try {
+    showCourseworkSettings(coursework, accountStatus);
+    const connection = await accountStatus;
+    if (!connection) {
+      chatgpt.append(element('p', 'Could not load your ChatGPT connection. Reopen Settings to try again.'));
+      return;
+    }
+    if (connection.disabled) {
+      chatgpt.append(element('p', 'ChatGPT is unavailable in demo mode.'));
+      return;
+    }
+    if (!connection.active) chatgpt.append(element('p', 'Not connected.'));
+    chatgpt.append(element('p', 'Local search stays on this device. Sending with ChatGPT uses your plan and shares your goal, draft, workspace progress, course previews, selected materials, and retrieved excerpts with OpenAI. The model can request read-only Brightspace discovery.'));
+    const feedback = element('p', message);
+    feedback.setAttribute('role', 'status');
+    const buttons = [];
+    const action = (target, label, handler, variant) => {
+      const button = element('button', undefined, 'account-action');
+      button.type = 'button';
+      if (variant) button.classList.add(`account-action--${variant}`);
+      button.setAttribute('aria-label', label);
+      button.append(element('span', label, 'account-action-label'));
+      buttons.push(button);
+      button.addEventListener('click', async () => {
+        feedback.textContent = '';
+        for (const control of buttons) control.disabled = true;
+        const finishAction = startLoading(button, `${label} in progress`);
+        try { await handler(); } catch (error) { feedback.textContent = error.message; }
+        finally {
+          finishAction();
+          for (const control of buttons) control.disabled = false;
+        }
+      });
+      target.append(button);
+    };
+    const refresh = async message => {
+      await loadAI();
+      if (chatgpt.isConnected && $('panel').open) {
+        $('close-panel').focus();
+        await showSettings(message);
+      }
+    };
+    const accounts = element('div', undefined, 'settings-account-list');
+    if (connection.accounts.length) chatgpt.append(accounts);
+    for (const account of connection.accounts) {
+      const active = account.id === connection.active;
+      const row = element('div', undefined, 'settings-account');
+      row.setAttribute('role', 'group');
+      row.setAttribute('aria-label', account.label);
+      const identity = element('div', undefined, 'settings-account-identity');
+      identity.append(element('strong', account.label), element('small', active ? 'In use' : account.connected ? 'Connected' : 'Signed out'));
+      const actions = element('div', undefined, 'settings-actions');
+      row.append(identity, actions);
+      accounts.append(row);
+      if (account.connected && !active) action(actions, 'Use this account', async () => {
+        clearAnswer(); await aiAction('select', { id: account.id }); await refresh();
+      });
+      action(actions, 'Sign in again', async () => location.assign((await aiAction('login', { id: account.id })).url));
+      if (active) action(actions, 'Disconnect', async () => {
+        clearAnswer();
+        const result = await aiAction('logout');
+        await refresh(result.message);
+      }, 'disconnect');
+    }
+    const footer = element('div', undefined, 'settings-account-footer');
+    action(footer, connection.accounts.length ? 'Add ChatGPT account' : 'Continue with ChatGPT',
+      async () => location.assign((await aiAction('login')).url), 'connect');
+    const usage = element('a', 'Manage usage');
+    usage.href = 'https://chatgpt.com/settings/usage'; usage.target = '_blank'; usage.rel = 'noopener noreferrer';
+    footer.append(usage);
+    chatgpt.append(footer, feedback);
+  } catch (error) { chatgpt.append(element('p', error.message)); }
+  finally { pending.remove(); }
+}
+
+$('prompt').addEventListener('input', () => { selectNavigation('search-nav'); clearAnswer(); });
+navigation.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.id !== 'new-chat') selectNavigation(button.id);
+  navigation.hidePopover();
 }, { capture: true });
 $('model').addEventListener('change', () => { clearAnswer(); notice(); });
 $('search-form').addEventListener('submit', event => { event.preventDefault(); if ($('model').value) askAI(); else search(); });
@@ -536,13 +617,13 @@ $('canvas-restart').addEventListener('click', async () => {
 });
 $('search-nav').addEventListener('click', () => $('prompt').focus());
 $('courses-nav').addEventListener('click', showCourses);
-$('settings-nav').addEventListener('click', showStatus);
-$('profile').addEventListener('click', showStatus);
+$('settings-nav').addEventListener('click', () => showSettings());
 $('refresh-widgets').addEventListener('click', refreshWidgets);
 $('close-panel').addEventListener('click', () => $('panel').close());
 $('panel').addEventListener('click', event => { if (event.target === $('panel')) {
   const rect = $('panel').getBoundingClientRect();
   if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) $('panel').close();
 } });
-load().then(refreshWidgets).catch(error => notice(error.message));
-loadAI().catch(error => notice(error.message));
+load().finally(() => { $('course').disabled = false; }).catch(error => notice(error.message));
+loadAI().finally(() => { $('model').disabled = false; }).catch(error => notice(error.message));
+refreshWidgets();
