@@ -10,6 +10,8 @@ import { Connector, sync } from './connector.mjs';
 import { openWorkspace, runApp } from './app-runner.mjs';
 import { startBackground, stopBackground, watchForStop } from './background.mjs';
 import { renderBanner } from './cli-banner.mjs';
+import { readInventory } from './ui-data.mjs';
+import { weeklyBrief, weeklyCourseIds, weeklyMarkdown } from './weekly-brief.mjs';
 
 const help = `dd2l — direct, read-only Brightspace connector (Windows, Node 24+)
 
@@ -25,6 +27,9 @@ dd2l syllabus [--course ID]          Retrieve syllabus/course-information source
 dd2l sync [--course ID]              Repeat that audit every 15 minutes until Ctrl+C
 dd2l sync --all                     Rotate through all accessible courses in bounded passes
 dd2l status                         Show coverage and last successful reads
+dd2l brief [--course ID ...] [--json] Read a cached weekly brief (defaults to active courses)
+dd2l mcp --course ID [--course ID ...] Serve the weekly brief to a local MCP client
+dd2l mcp --all                       Serve the brief for all active courses
 dd2l logout                         Delete dd2l's session and local inventory
 
 Without a global install: npx @ivanbard/dd2l <command>.
@@ -46,19 +51,37 @@ function announceReady(url) {
 }
 
 async function main() {
-  const { positionals, values: { foreground, ...values } } = parseArgs({ allowPositionals: true, options: {
-    course: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, all: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
-    foreground: { type: 'boolean' },
+  const { positionals, values: { course: courses = [], foreground, ...values } } = parseArgs({ allowPositionals: true, options: {
+    course: { type: 'string', multiple: true }, from: { type: 'string' }, to: { type: 'string' }, all: { type: 'boolean' },
+    json: { type: 'boolean' }, foreground: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   const command = backgroundWorker ? 'start' : positionals[0];
   if (values.help || !command) { console.log(help); return; }
-  if (positionals.length > 1 || !['setup', 'start', 'stop', 'login', 'courses', 'audit', 'syllabus', 'sync', 'status', 'logout'].includes(command)) throw new Error('Unknown command. Run dd2l --help.');
+  if (positionals.length > 1 || !['setup', 'start', 'stop', 'login', 'courses', 'audit', 'syllabus', 'sync', 'status', 'brief', 'mcp', 'logout'].includes(command)) throw new Error('Unknown command. Run dd2l --help.');
   if (foreground && command !== 'start') throw new Error('--foreground applies only to dd2l start.');
+  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) throw new Error('This first connector requires Windows with LOCALAPPDATA.');
+  const directory = join(process.env.LOCALAPPDATA, 'dd2l');
+  if (command === 'brief' || command === 'mcp') {
+    const ids = weeklyCourseIds(courses);
+    const allowed = command === 'brief' ? 'json' : 'all';
+    if (Object.keys(values).some(option => option !== allowed) || (command === 'mcp' && Boolean(ids.length) === Boolean(values.all))) {
+      throw new Error(command === 'brief' ? 'Use brief [--course ID ...] [--json].' : 'Use mcp --course ID [--course ID ...] or mcp --all for all active courses.');
+    }
+    const path = join(directory, 'inventory.sqlite');
+    if (command === 'mcp') {
+      const { serveWeeklyBrief } = await import('./agent-mcp.mjs');
+      await serveWeeklyBrief(path, ids);
+    } else {
+      const brief = weeklyBrief(readInventory(path, 'weekly-brief', ids), ids);
+      console.log(values.json ? JSON.stringify(brief, null, 2) : weeklyMarkdown(brief).trimEnd());
+    }
+    return;
+  }
+  if (values.json) throw new Error('--json applies only to brief.');
+  if (courses.length) values.course = courses.at(-1);
   if (!['audit', 'sync', 'syllabus'].includes(command) && Object.keys(values).length) throw new Error('Date/course options apply only to audit, syllabus and sync.');
   if (command === 'syllabus' && (values.from || values.to)) throw new Error('Calendar date options apply only to audit and sync.');
   if (values.all && (!['audit', 'sync'].includes(command) || values.course)) throw new Error('--all applies to audit/sync and cannot be combined with --course.');
-  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) throw new Error('This first connector requires Windows with LOCALAPPDATA.');
-  const directory = join(process.env.LOCALAPPDATA, 'dd2l');
   if (command === 'stop') {
     console.log(await stopBackground(directory) ? 'dd2l stopped.' : 'No background dd2l worker is running.');
     return;
