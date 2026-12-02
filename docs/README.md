@@ -2,7 +2,7 @@
 
 A direct, read-only Brightspace connector for a customizable, promptable student companion. The first target is one Queen's onQ account on Windows.
 
-The connector signs in using your installed Google Chrome browser, reuses a protected school session, inventories course data, and can refresh a selected course or rotate through all accessible courses. It runs directly against Brightspace; no MCP server or model provider is involved.
+The connector signs in using your installed Google Chrome browser, reuses a protected school session, inventories course data, and can refresh a selected course or rotate through all accessible courses. It talks directly to Brightspace. Personal agent access is optional and uses the local cache.
 
 ## Run
 
@@ -54,6 +54,32 @@ Replace `COURSE_ID` with the numeric ID. `sync` keeps running in the terminal un
 For a sustained foreground check, run `npm run soak -- --minutes 180`. This uses the real sync cadence, writes structural results to the ignored `.dd2l/soak-summary.json`, and stops after the observation window and any in-progress audit finish. It does not force session expiry or bypass MFA. A one-minute smoke run has passed; a multi-hour run remains to be performed.
 
 Run `npm start -- --help` for commands and `npm test` for the focused checks.
+
+## Use dd2l with a personal agent
+
+On Home, open **Weekly brief**, choose the courses you want to share and review the preview. Select **Copy weekly brief** and paste it into your agent. Try “Plan my school week around my work shifts. Flag any date I should verify in Brightspace.”
+
+The brief lists dated deadlines in the next seven days, available assignment instructions, and announcements from the past seven days. Dates use UTC. Source links and the last successful reads are included with per-course cache coverage. An unsuccessful refresh or a successful read older than 24 hours marks cached evidence stale. Check Brightspace for stale, missing, or conflicting dates. An empty list means the local cache had no matching items. The brief excludes grades, feedback, submission status, drafts, credentials, and attached files.
+
+An agent that can run commands on the Windows computer running dd2l can read the brief directly. Use either command from a source checkout.
+
+```powershell
+node bin/dd2l.mjs brief
+node bin/dd2l.mjs brief --course 12345 --course 67890 --json
+```
+
+Use `dd2l brief` with an installed package. The default covers active courses. Get IDs from `dd2l courses` or the coverage section of the Markdown brief. Both formats read the existing cache and can run alongside sync, including while the dd2l UI is closed. Start sync separately to refresh the cache.
+
+For a local MCP client, add a server using the `stdio` transport. Replace the path and sample numeric course ID in the configuration below.
+
+```json
+{
+  "command": "node",
+  "args": ["C:/path/to/dd2l/bin/dd2l.mjs", "mcp", "--course", "12345"]
+}
+```
+
+Add one `--course` per allowed ID, or use `mcp --all` to grant access to all active courses. If the MCP client filters environment variables, pass your Windows `LOCALAPPDATA` path to the server process. The client can call the read-only `weekly_brief` tool with no arguments. It returns Markdown and structured data for the configured courses. Restart the server if you change school accounts. Only connect a client you’re comfortable sharing that coursework with. A client may send tool results to a cloud model even when the MCP server runs locally. For agents that run entirely in the cloud, copy and share the preview through the agent’s normal chat.
 
 ## UI prototype
 

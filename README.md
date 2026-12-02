@@ -5,6 +5,11 @@ i am not the biggest fan of D2L Brightspace, and sometimes wish i could get what
 dd2l is a local student companion for Queen's onQ. Sync your courses, search
 your materials, and ask questions with sources.
 
+Use **Weekly brief** on Home to preview and copy deadlines, requirements and
+recent announcements into your personal agent. Agents on the same Windows
+computer can read that brief through the CLI or a local MCP tool. See the
+[agent setup guide](docs/README.md#use-dd2l-with-a-personal-agent).
+
 ## How it works
 
 - sign in to onQ through Chrome, including your school's MFA
