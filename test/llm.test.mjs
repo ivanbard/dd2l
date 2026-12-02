@@ -151,7 +151,8 @@ test('logout removes tokens and reports failed remote revocation, retaining regi
   await assert.rejects(llm.models(), /Settings first/);
 });
 
-test('adaptive planning uses the connected model and structured catalogue IDs before grounded composition', async t => {
+
+test('a grounded reading is composed in one call from the supplied excerpts', async t => {
   let requests = 0;
   const { llm } = await fixture(t, async (url, options) => {
     if (url.endsWith('/oauth/token')) return Response.json(tokens);
@@ -160,52 +161,69 @@ test('adaptive planning uses the connected model and structured catalogue IDs be
     assert.equal(body.model, 'chosen-model');
     assert.equal(body.store, false);
     assert.equal(body.tools, undefined);
-    assert.match(body.instructions, /untrusted/);
     assert.equal(body.text.format.strict, true);
     const input = JSON.parse(body.input[0].content);
-    if (requests === 1) {
-      assert.equal(input.request, 'I am overwhelmed; help me get back on track');
-      assert.equal(input.catalogue[0].id, 'source-a');
-      assert.equal(input.previousWorkspace.goal, 'Prepare for seminars');
-      assert.match(body.instructions, /arbitrary academic tasks/);
-      assert.deepEqual(body.text.format.schema.properties.sections.items.properties.sourceIds.items.enum, ['source-a']);
-      return stream(event({ type: 'response.output_text.delta', delta: JSON.stringify({ title: 'Get back on track',
-        goal: 'Prioritize the next steps', question: '', sections: [{ title: 'Start here', purpose: 'Review requirements', sourceIds: ['source-a'] }] }) }) + event({ type: 'response.completed' }));
-    }
-    assert.equal(input.sources[0].excerpt, 'Read chapter 8 before the seminar.');
-    return stream(event({ type: 'response.output_text.delta', delta: JSON.stringify({ title: 'Next steps', answer: 'Read chapter 8 [1].',
-      sections: [{ type: 'checklist', title: 'Suggested preparation', items: [{ text: 'Read chapter 8.', citations: [1] }] }] }) }) + event({ type: 'response.completed' }));
+    assert.equal(input.request, 'Tell me about the seminar');
+    assert.equal(input.context.goal, 'Prepare for seminars');
+    assert.equal(input.sources[0].text, 'Read chapter 8 before the seminar.');
+    assert.equal(input.sources[0].url, undefined);
+    return stream(event({ type: 'response.output_text.delta', delta: JSON.stringify({
+      result: { title: 'Seminar', answer: 'Read chapter 8 [1].' },
+    }) }) + event({ type: 'response.completed' }));
   });
   await connect(llm);
-  const value = await llm.planWorkspace('I am overwhelmed; help me get back on track', 'chosen-model',
-    { catalogue: [{ id: 'source-a', title: 'Memory seminar', preview: 'Read chapter 8 before the seminar.' }], total: 1 },
-    { goal: 'Prepare for seminars', sourceIds: [] });
-  assert.equal(value.sections[0].sourceIds[0], 'source-a');
-  const answer = await llm.answer(value.goal, 'chosen-model', [{ title: 'Memory seminar', excerpt: 'Read chapter 8 before the seminar.' }]);
-  assert.equal(answer.view.sections[0].type, 'checklist');
-  assert.equal(requests, 2);
+  const value = await llm.respondWorkspace('Tell me about the seminar', 'chosen-model',
+    { sources: [{ id: 'source-a', title: 'Memory seminar', excerpt: 'Read chapter 8 before the seminar.', url: 'https://school.example' }], courses: [] },
+    { goal: 'Prepare for seminars', sourceIds: ['source-a'] });
+  assert.deepEqual(value, { title: 'Seminar', reading: { text: 'Read chapter 8 [source-a].', sourceIds: ['source-a'] } });
+  assert.equal(requests, 1);
 });
 
-test('planning exposes bounded connector requests only while live research is available', async t => {
+test('requirements prose uses one compact request and translates only verified citations', async t => {
+  let output = 'Allow five minutes for questions [1].';
+  let requests = 0;
+  const { llm } = await fixture(t, async (url, options) => {
+    if (url.endsWith('/oauth/token')) return Response.json(tokens);
+    requests++;
+    const body = JSON.parse(options.body);
+    assert.equal(body.model, 'chosen-model');
+    assert.equal(body.store, false);
+    assert.deepEqual(body.text.format.schema.required, ['answer']);
+    assert.deepEqual(JSON.parse(body.input[0].content), { question: 'What are the requirements?',
+      sources: [{ citation: 1, title: 'Marking criteria', text: 'Allow five minutes for questions.', stale: false }] });
+    return stream(event({ type: 'response.output_text.delta', delta: JSON.stringify({ answer: output }) }) + event({ type: 'response.completed' }));
+  });
+  await connect(llm);
+  const explain = () => llm.explainAssignmentRequirements('What are the requirements?', 'chosen-model',
+    [{ id: 'verified-source', title: 'Marking criteria', excerpt: 'Allow five minutes for questions.', stale: false }]);
+  assert.deepEqual(await explain(), { text: 'Allow five minutes for questions [verified-source].', sourceIds: ['verified-source'] });
+  assert.equal(requests, 1);
+  output = 'Allow five minutes for questions [2].';
+  await assert.rejects(explain(), /cited unavailable coursework/);
+  output = 'Allow five minutes for questions.';
+  await assert.rejects(explain(), /did not cite coursework/);
+});
+
+
+test('a response can request bounded connector reads only while discovery is available', async t => {
   let available = true;
   const request = { action: 'browse', course: '42', section: 'content', query: 'recursion' };
   const { llm } = await fixture(t, async (url, options) => {
     if (url.endsWith('/oauth/token')) return Response.json(tokens);
-    const body = JSON.parse(options.body), schema = body.text.format.schema;
-    assert.ok(schema.required.includes('requests'));
-    assert.equal(schema.properties.requests.maxItems, available ? 2 : 0);
-    assert.equal(schema.properties.requests.items.anyOf[0].additionalProperties, false);
-    assert.equal(schema.properties.sections.maxItems, 0);
+    const body = JSON.parse(options.body);
+    const optionsSchema = body.text.format.schema.properties.result.anyOf;
+    const reads = optionsSchema.find(format => format.properties.requests)?.properties.requests;
+    assert.equal(reads?.maxItems, available ? 2 : undefined);
     assert.equal(JSON.parse(body.input[0].content).browsing.remaining, available ? 8 : 0);
-    assert.match(body.instructions, /Resource handles are not final source IDs/);
-    const result = { title: 'Recursion', goal: 'Find instructions', question: available ? '' : 'Which topic?', sections: [], requests: available ? [request] : [] };
-    return stream(event({ type: 'response.output_text.delta', delta: JSON.stringify(result) }) + event({ type: 'response.completed' }));
+    const result = available ? { requests: [request] } : { title: 'Recursion', question: 'Which topic?' };
+    return stream(event({ type: 'response.output_text.delta', delta: JSON.stringify({ result }) }) + event({ type: 'response.completed' }));
   });
   await connect(llm);
-  const plan = () => llm.planWorkspace('Find recursion notes', 'chosen-model', { catalogue: [], browsing: { available, remaining: available ? 8 : 0, history: [] } }, null);
-  assert.deepEqual((await plan()).requests, [request]);
+  const respond = () => llm.respondWorkspace('Find recursion notes', 'chosen-model',
+    { sources: [], courses: [], browsing: { available, remaining: available ? 8 : 0, history: [] } }, null);
+  assert.deepEqual((await respond()).requests, [request]);
   available = false;
-  assert.deepEqual((await plan()).requests, []);
+  assert.equal((await respond()).question, 'Which topic?');
 });
 
 test('canvas generation uses the existing model connection, bounded program schema and prior progress', async t => {
@@ -237,17 +255,17 @@ test('Mantine generation uses the existing model connection, source-bound compon
     if (url.endsWith('/oauth/token')) return Response.json(tokens);
     const body = JSON.parse(options.body), input = JSON.parse(body.input[0].content);
     assert.equal(body.model, 'chosen-model'); assert.equal(body.store, false);
-    assert.ok(body.text.format.schema.properties.program.anyOf[0].properties.layout);
+    assert.ok(body.text.format.schema.properties.result.anyOf.find(format => format.properties.program).properties.program.anyOf[0].properties.layout);
     assert.match(body.instructions, /app already provides the assignment draft/);
     assert.match(body.instructions, /state\.inputs\.cutoff\?\.value/);
     assert.equal(input.sources[0].url, undefined);
     assert.equal(input.previousWorkspace.state.draft, 'My work');
-    const output = { program: malicious ? { ...program, js: 'bad()' } : program };
+    const output = { result: { program: malicious ? { ...program, js: 'bad()' } : program } };
     return stream(event({ type: 'response.output_text.delta', delta: JSON.stringify(output) }) + event({ type: 'response.completed' }));
   });
   await connect(llm);
-  const generate = () => llm.generateWorkspace('Finish my report', 'chosen-model', [{ id: 'verified-source', excerpt: 'Read chapter 8.', url: 'https://school.example' }], { program, state: { draft: 'My work' } });
-  assert.deepEqual(await generate(), program);
+  const generate = () => llm.respondWorkspace('Finish my report', 'chosen-model', { sources: [{ id: 'verified-source', excerpt: 'Read chapter 8.', url: 'https://school.example' }], courses: [] }, null, { program, state: { draft: 'My work' } });
+  assert.deepEqual((await generate()).program, program);
   malicious = true;
   await assert.rejects(generate(), /could not be verified/);
 });

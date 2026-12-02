@@ -105,8 +105,11 @@ try {
         page.waitForResponse(r => new URL(r.url()).pathname === (mode === 'live' ? '/api/llm/answer' : '/api/search'), { timeout: 315_000 }),
         at('#prompt').press('Enter'),
       ]);
-      const data = await response.json();
-      const request = { q, status: response.status(), seconds: (Date.now() - start) / 1000, data };
+      const streamed = response.headers()['content-type'] === 'application/x-ndjson';
+      const { status, data } = streamed
+        ? (await response.text()).trim().split('\n').map(line => JSON.parse(line)).at(-1)
+        : { status: response.status(), data: await response.json() };
+      const request = { q, status, seconds: (Date.now() - start) / 1000, data };
       if (mode === 'live') {
         const { components } = response.request().postDataJSON();
         if (components) request.previousState = components.state;

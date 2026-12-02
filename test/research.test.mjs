@@ -47,7 +47,7 @@ async function fixture(t) {
       return new Response('<main>A freshly followed worked example.</main>', { headers: { 'content-type': 'text/html' } });
     }
     if (path.endsWith('/dropbox/folders/')) return json([{ Id: 5, Name: 'Assignment 2', Instructions: { Text: 'Read the worksheet.' } }]);
-    if (path.endsWith('/dropbox/folders/5')) return json({ Id: 5, Name: 'Assignment 2', Instructions: { Text: 'Submit a recursion report.' }, Attachments: [{ FileId: 9, FileName: 'Requirements.txt' }] });
+    if (path.endsWith('/dropbox/folders/5')) return json({ Id: 5, Name: 'Assignment 2', CustomInstructions: { Text: 'Submit a recursion report.' }, Attachments: [{ FileId: 9, FileName: 'Requirements.txt' }] });
     if (path.endsWith('/rubrics/')) { assert.equal(target.searchParams.get('objectId'), '5'); return json([{ Name: 'Recursion rubric', Criteria: [{ Name: 'Correctness', Points: 10 }] }]); }
     if (path.endsWith('/submissions/mysubmissions/')) return json([{ Submissions: [] }]);
     if (path.endsWith('/feedback/user/7')) return json({}, 403);
@@ -72,16 +72,16 @@ test('a model can discover and fetch uncached course material, then build a work
   assert.equal(f.refresh().sources.length, 0);
   const research = createResearch({ connector: f.connector, inventoryPath: f.path, scope: '42' });
   let turns = 0;
-  const task = await composeTaskWorkspace({ planWorkspace: async (query, model, input) => {
+  const { task } = await composeTaskWorkspace({ respondWorkspace: async (query, model, input) => {
     turns++;
     if (turns === 1) return decision([browse('content', 'recursion')]);
     if (turns === 2) {
       const resource = input.browsing.history[0].result.resources.find(item => item.kind === 'topic');
       return decision([read(resource.resource)]);
     }
-    const file = input.catalogue.find(source => source.category === 'content_file');
-    assert.match(file.preview, /Previously uncached/);
-    return { ...decision([]), sections: [{ title: 'Work through the worksheet', purpose: 'Use the fetched instructions', sourceIds: [file.id] }] };
+    const file = input.sources.find(source => source.category === 'content_file');
+    assert.match(file.excerpt, /Previously uncached/);
+    return { title: 'Worksheet', reading: { text: file.excerpt, sourceIds: [file.id] } };
   } }, f.refresh(), 'Help me work on recursion', 'model', '42', null, undefined, f.refresh, research);
   assert.equal(turns, 3);
   assert.match(task.sources[0].excerpt, /Previously uncached/);
@@ -99,7 +99,7 @@ test('live course discovery can populate an empty inventory before the first syn
   assert.equal(inventory.scope, null);
   const research = createResearch({ connector: f.connector, inventoryPath: f.path, accountScope: inventory.scope || '' });
   let turns = 0;
-  const result = await composeTaskWorkspace({ planWorkspace: async (q, model, input) => {
+  const { task: result } = await composeTaskWorkspace({ respondWorkspace: async (q, model, input) => {
     if (++turns === 1) return decision([browse('courses', '', '')]);
     assert.equal(input.courses[0].id, '42');
     return { ...decision([]), question: 'Which material in CISC 121 would you like?' };
@@ -121,6 +121,38 @@ test('assignment discovery reads the rubric, own status and attachment on demand
   assert.ok(f.refresh().assignments[0].records.some(record => record.text.includes('Correctness')));
   assert.ok(f.requests.every(request => request.method === 'GET'));
   assert.ok(!f.requests.some(request => /submit_files|attempts\/.*start/.test(request.url)));
+});
+
+test('a past-tense requirements question fetches an uncached assignment attachment before one explanation', async t => {
+  const f = await fixture(t);
+  const key = '/d2l/api/le/1.100/42/dropbox/folders/';
+  f.store.commit({ Identifier: '7' }, origin, [{
+    key, category: 'assignments', course: '42', outcome: 'available', data: [{ Id: 5, Name: 'Assignment 2' }],
+  }], {});
+  let explanations = 0;
+  const server = createUiServer({ connector: f.connector, llm: {
+    async explainAssignmentRequirements(q, model, sources) {
+      explanations++;
+      const source = sources.find(item => item.excerpt.includes('Uncached assignment attachment.'));
+      assert.ok(source);
+      return { text: `Read the requirements [${source.id}].`, sourceIds: [source.id] };
+    },
+  } });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}`;
+    const response = await fetch(`${url}/api/llm/answer`, { method: 'POST', headers: { Origin: url, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ q: 'What were the requirements for Assignment 2 in CISC 121?', model: 'model', consent: true }) });
+    const data = await response.json();
+    assert.equal(response.status, 200, data.error);
+    assert.equal(data.components?.sections[0].type, 'reading', data.answerWarning);
+    assert.equal(explanations, 1);
+    assert.deepEqual(data.workspace.research.map(item => item.action), ['browse', 'read', 'read']);
+    assert.ok(data.sources.some(source => source.excerpt.includes('Submit a recursion report.')));
+    assert.ok(f.refresh().assignments[0].records.some(record => record.text.includes('Uncached assignment attachment.')));
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
 });
 
 test('document crawling follows discovered approved links and never sends school authorization to a link reader', async t => {
@@ -200,14 +232,11 @@ test('the HTTP workspace request actually drives live discovery before canvas ge
   const f = await fixture(t);
   let turns = 0;
   const server = createUiServer({ connector: f.connector, llm: {
-    planWorkspace: async (q, model, input) => {
+    respondWorkspace: async (q, model, input) => {
       if (++turns === 1) return decision([browse('content')]);
       if (turns === 2) return decision([read(input.browsing.history[0].result.resources[0].resource)]);
-      return { ...decision([]), sections: [{ title: 'Instructions', purpose: 'Read the new worksheet', sourceIds: [input.catalogue.find(source => source.category === 'content_file').id] }] };
-    },
-    generateWorkspace: async (q, model, sources) => {
-      assert.match(sources[0].excerpt, /Previously uncached/);
-      return { title: 'Recursion', answer: 'Use the worksheet.', html: '<h1>Recursion</h1>', css: '', js: 'return {state};' };
+      assert.match(input.sources[0].excerpt, /Previously uncached/);
+      return { program: { title: 'Recursion', answer: 'Use the worksheet.', html: '<h1>Recursion</h1>', css: '', js: 'return {state};' } };
     },
   } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -226,7 +255,7 @@ test('the reading loop has four rounds and eight operations, then asks the model
   const f = await fixture(t);
   const research = createResearch({ connector: f.connector, inventoryPath: f.path, scope: '42' });
   let turns = 0;
-  const result = await composeTaskWorkspace({ planWorkspace: async (q, model, input) => {
+  const { task: result } = await composeTaskWorkspace({ respondWorkspace: async (q, model, input) => {
     const round = turns++;
     if (round < 4) return decision([browse('content', `${round} a`), browse('content', `${round} b`)]);
     assert.equal(input.browsing.available, false);

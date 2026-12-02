@@ -1,7 +1,7 @@
 import { createWidgets } from './widgets.js';
 import { renderAnswerView } from './answer-renderer.js';
 import { startLoading } from './loading.js';
-import { externalLink, renderAssignmentWorkspace } from './assignment-workspace.js';
+import { externalLink, renderAssignmentWorkspace, renderSourcePreview } from './assignment-workspace.js';
 import { createWorkspace } from './workspace.js';
 import { validComponents, componentSourceIds } from './component-contract.js';
 import { createWorkspaceStore, exportWorkspaceDraft } from './workspace-storage.js';
@@ -136,8 +136,25 @@ async function api(path, signal) {
   return data;
 }
 
-async function aiAction(action, body = {}, signal) {
-  const response = await fetch(`/api/llm/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+async function aiAction(action, body = {}, signal, onSources) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (onSources) headers.Accept = 'application/x-ndjson';
+  const response = await fetch(`/api/llm/${action}`, { method: 'POST', headers, body: JSON.stringify(body), signal });
+  if (response.headers.get('content-type') === 'application/x-ndjson') {
+    let pending = '', result;
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+      const lines = (pending + chunk).split('\n');
+      pending = lines.pop();
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.type === 'sources') onSources?.(event);
+        if (event.type === 'result') result = event;
+      }
+    }
+    if (!result) throw new Error('The response ended before the answer was ready. Please retry.');
+    if (result.status >= 400) throw new Error(result.data.error || 'AI request failed.');
+    return result.data;
+  }
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'AI request failed.');
   return data;
@@ -180,6 +197,7 @@ function clearAnswer() {
   aiRequest?.abort();
   request?.abort();
   aiRequest = request = undefined;
+  renderSourcePreview($('source-preview'), []);
   setBusy(false);
   $('ai-answer').hidden = true;
   $('answer-text').textContent = '';
@@ -195,7 +213,7 @@ async function askAI() {
   selectNavigation('search-nav');
   clearAnswer();
   const current = aiRequest = new AbortController();
-  setBusy(true, 'Thinking…');
+  setBusy(true, 'Looking up coursework…');
   $('results').hidden = true;
   notice();
   try {
@@ -206,7 +224,11 @@ async function askAI() {
       ...(assignmentContext?.course === $('course').value ? { assignment: assignmentContext.id } : {}),
       context: taskContext || null, canvas: componentPrevious ? null : previousCanvas,
       components: componentPrevious ? previousCanvas : null, scope: storedScope,
-      model: $('model').value, consent: true }, current.signal);
+      model: $('model').value, consent: true }, current.signal, ({ scope, sources }) => {
+      if (aiRequest !== current || scope !== storedScope) return;
+      renderSourcePreview($('source-preview'), sources, demo);
+      showResultsMode();
+    });
     if (aiRequest !== current) return;
     showResultsMode();
     if (data.workspace) {
@@ -269,6 +291,7 @@ async function askAI() {
   } catch (error) { if (error.name !== 'AbortError' && aiRequest === current) notice(error.message); }
   finally {
     if (aiRequest === current) {
+      renderSourcePreview($('source-preview'), []);
       setBusy(false);
     }
   }

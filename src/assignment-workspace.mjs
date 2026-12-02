@@ -4,6 +4,14 @@ const numeric = value => /^\d+$/.test(String(value ?? ''));
 const visible = value => value && !value.IsHidden && !value.IsLocked && !value.IsDeleted && value.IsPublished !== false;
 const readable = row => row?.data != null && !['denied', 'not_configured'].includes(row.outcome);
 const normalize = value => String(value).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const assignmentNumber = /\b(?:assignment|assign|a|hw|homework)\s*0*(\d+)\b/;
+export const assignmentNumberOf = title => normalize(title).match(assignmentNumber)?.[1];
+const courseCodes = name => [...normalize(name).matchAll(/\b([a-z]{2,})\s*(\d{3,4})\b/g)];
+export function namedCourseIds(courses, query) {
+  const text = normalize(query);
+  return courses.filter(item => courseCodes(item.name)
+    .some(([, subject, number]) => new RegExp(`\\b${subject}\\s*${number}\\b`).test(text))).map(item => item.id);
+}
 const date = value => Number.isFinite(Date.parse(value)) ? value : null;
 const fields = new Set(['Name', 'Title', 'Description', 'Instructions', 'Text', 'Html', 'text',
   'Criteria', 'CriteriaGroups', 'Levels', 'Rubrics', 'Feedback', 'FeedbackText', 'Points', 'MaxPoints', 'Score', 'OutOf']);
@@ -19,6 +27,9 @@ function courseworkText(value, depth = 0) {
     .map(([key, item]) => `${['Points', 'MaxPoints', 'Score', 'OutOf'].includes(key) ? `${key}: ` : ''}${courseworkText(item, depth + 1)}`)
     .filter(Boolean).join('\n');
 }
+
+const assignmentInstructions = item => courseworkText(item.CustomInstructions) ||
+  courseworkText(item.Instructions) || courseworkText(item.Description);
 
 function state(row) {
   if (!row) return 'missing';
@@ -61,7 +72,7 @@ export function projectAssignments(rows, courses, origin) {
         category: kind, title, text: text.length > 100_000 ? `${text.slice(0, 100_000)}\n[Excerpt truncated. Open Brightspace for the full source.]` : text, status: state(row),
         stale: state(row) === 'stale', lastSuccess: row?.last_success || null, checkedAt: row?.checked_at || null, url,
       });
-      const instructions = courseworkText(data.Instructions) || courseworkText(data.Description);
+      const instructions = (readable(detail) && assignmentInstructions(detail.data)) || assignmentInstructions(folder);
       const records = [record('instructions', 'Instructions and deliverables', readable(detail) ? detail : listing, instructions)];
       const rubric = related.find(row => row.category === 'rubrics');
       const embedded = data.Assessment?.Rubrics;
@@ -97,19 +108,28 @@ export function projectAssignments(rows, courses, origin) {
   return assignments;
 }
 
-export function assignmentWorkspace(inventory, query, course = '', assignmentId = '') {
+export function assignmentWorkspace(inventory, query, course = '', assignmentId = '', { explicitTarget = false } = {}) {
   const normalized = normalize(query);
-  const number = normalized.match(/\b(?:assignment|assign|a|hw|homework)\s*0*(\d+)\b/)?.[1];
-  const courseMatches = inventory.courses.filter(item => {
-    const codes = [...normalize(item.name).matchAll(/\b([a-z]{2,})\s*(\d{3,4})\b/g)];
-    return codes.some(code => new RegExp(`\\b${code[1]}\\s*${code[2]}\\b`).test(normalized));
-  });
+  const reference = normalized.match(assignmentNumber);
+  const number = reference?.[1];
+  // Match a bare catalogue number next to an assignment reference, independently of the assignment number.
+  const bareCourse = normalized.match(/(?:^|\b(?:for|in|from|course) )([1-9]\d{2,3}) (?=(?:assignment|assign|a|hw|homework)\b)/)?.[1]
+    || (number && normalized.match(/\b(?:for|in|from|course) ([1-9]\d{2,3})$/)?.[1]);
+  const named = namedCourseIds(inventory.courses, query), bare = [];
+  for (const item of inventory.courses) {
+    if ((!course || item.id === course) && courseCodes(item.name).some(code => code[2] === bareCourse)) bare.push(item.id);
+  }
   // An explicitly named course takes precedence over context from the previous request.
-  const namedCourses = courseMatches.map(item => item.id);
-  const unknownCourse = !namedCourses.length && /\b(?!assignment\b|homework\b)[a-z]{2,}\s*\d{3,4}\b/.test(normalized);
+  const namedCourses = named.length ? named : bare;
+  const unknownCourse = !namedCourses.length && (bareCourse || /\b(?!assignment\b|homework\b)[a-z]{2,}\s*\d{3,4}\b/.test(normalized));
+  if (explicitTarget) {
+    if (!reference || namedCourses.length > 1 || (!course && !namedCourses.length)) return null;
+    const rest = normalized.slice(reference.index + reference[0].length);
+    if (assignmentNumber.test(rest) || /^ (?:(?:and|or|to) )?\d+\b/.test(rest)) return null;
+  }
   let candidates = (inventory.assignments || []).filter(item => namedCourses.length ? namedCourses.includes(item.course) : !course || item.course === course);
   if (unknownCourse && number) candidates = [];
-  if (number) candidates = candidates.filter(item => normalize(item.title).match(/\b(?:assignment|assign|a|hw|homework)\s*0*(\d+)\b/)?.[1] === number);
+  if (number) candidates = candidates.filter(item => assignmentNumberOf(item.title) === number);
   else {
     const titles = candidates.filter(item => normalized.includes(normalize(item.title)));
     if (titles.length) candidates = titles;
@@ -131,11 +151,14 @@ export function assignmentWorkspace(inventory, query, course = '', assignmentId 
     .map(source => {
       const name = normalize(source.title), body = normalize(source.text);
       const mentions = value => (` ${value} `).includes(` ${shortTitle} `);
-      const reason = mentions(name) || mentions(body) ? 'Mentions this assignment'
+      const reason = number && assignmentNumberOf(name) === number ? 'Named for this assignment'
+        : mentions(name) || mentions(body) ? 'Mentions this assignment'
         : name.length > 8 && instructions.includes(name) ? 'Referenced in the assignment instructions'
           : source.category === 'syllabus_source' ? 'Course policy reference' : '';
       return { ...source, status: source.stale ? 'stale' : 'available', reason };
-    }).filter(source => source.reason).sort((a, b) => (a.reason === 'Course policy reference') - (b.reason === 'Course policy reference')).slice(0, 6);
+    }).filter(source => source.reason).sort((a, b) =>
+      (b.reason === 'Named for this assignment') - (a.reason === 'Named for this assignment') ||
+      (a.reason === 'Course policy reference') - (b.reason === 'Course policy reference')).slice(0, 6);
   const submitting = /\b(submit|submission|ready|hand in)\b/.test(normalized);
   const order = submitting || /\b(rubric|criterion|criteria)\b/.test(normalized) ? ['rubric', 'instructions', 'attachment', 'feedback'] : ['instructions', 'attachment', 'rubric', 'feedback'];
   const records = [...target.records].sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category));

@@ -17,7 +17,7 @@ const textFields = new Set(['Title', 'Name', 'Subject', 'Text', 'Html', 'text', 
   'Feedback', 'FeedbackText', 'Score', 'Points', 'MaxPoints', 'CompletionDate', 'TimeLimit']);
 
 // Open for each request so logout, revoked access and new syncs are reflected immediately.
-export function readInventory(path, view) {
+export function readInventory(path, view, course = '') {
   let db;
   try {
     db = new DatabaseSync(path, { readOnly: true });
@@ -28,10 +28,13 @@ export function readInventory(path, view) {
     };
     const state = meta('state');
     const selected = view === 'courses' ? ['enrollments'] : view === 'home' ? homeCategories : [];
-    const filter = selected.length ? ` WHERE category IN (${selected.map(() => '?').join(',')})` : '';
+    const filters = [];
+    if (selected.length) filters.push(`category IN (${selected.map(() => '?').join(',')})`);
+    if (course) filters.push("(course = ? OR category = 'enrollments')");
+    const filter = filters.length ? ` WHERE ${filters.join(' AND ')}` : '';
     // The UI projects extracted text and metadata, so keep retained file bytes in SQLite.
     const rows = db.prepare(`SELECT key,course,category,json_remove(data, '$.base64') AS data,last_success,checked_at,outcome
-      FROM resources${filter}`).all(...selected)
+      FROM resources${filter}`).all(...selected, ...(course ? [course] : []))
       .map(row => ({ ...row, data: JSON.parse(row.data) }));
     const account = meta('account');
     return { ...projectInventory(rows, state, meta('school_origin') ?? SCHOOL), scope: account ? createHash('sha256').update(account).digest('hex') : null };
