@@ -14,7 +14,7 @@ test('published releases require an exact stable package version tag', () => {
 });
 
 const files = ['package.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
-  'bin/dd2l.mjs', 'src/cli.mjs', 'src/app-runner.mjs', 'src/ui-server.mjs',
+  'bin/dd2l.mjs', 'src/cli.mjs', 'src/app-runner.mjs', 'src/background.mjs', 'src/ui-server.mjs',
   'src/windows-ocr.ps1', 'src/pdf-worker.mjs', 'ui/index.html', 'ui/app.js',
   'ui/style.css', 'ui/typography.css', 'ui/assets/manrope-regular.woff2', 'ui/assets/manrope-semibold.woff2', 'ui/assets/manrope-bold.woff2',
   'ui/assets/manrope-OFL.txt', 'ui/assets/LUCIDE-LICENSE.txt',

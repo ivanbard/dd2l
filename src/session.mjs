@@ -5,13 +5,13 @@ import { randomUUID } from 'node:crypto';
 import { AccessError, BrightspaceClient, SCHOOL, schoolOrigin, request, readJson } from './client.mjs';
 
 // Secrets go through stdin, never command arguments or a plaintext temp file.
-export function protect(bytes, decrypt = false) {
+export function protect(bytes, decrypt = false, signal) {
   if (process.platform !== 'win32') throw new Error('Protected session storage currently requires Windows.');
   const method = decrypt ? 'Unprotect' : 'Protect';
   const script = `Add-Type -AssemblyName System.Security; try { $b=[Convert]::FromBase64String([Console]::In.ReadToEnd()); $r=[Security.Cryptography.ProtectedData]::${method}($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($r)) } catch { exit 1 }`;
   return new Promise((resolve, reject) => {
     const child = execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
-      { windowsHide: true, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
+      { windowsHide: true, timeout: 30_000, maxBuffer: 8 * 1024 * 1024, signal }, (error, stdout) => {
         if (error) reject(new Error('Windows could not protect or unlock this session. Sign in again if it belongs to another Windows account.'));
         else resolve(Buffer.from(stdout.trim(), 'base64'));
       });
@@ -29,25 +29,30 @@ export async function atomicWrite(path, value) {
 }
 
 export class Session {
-  constructor(directory, { origin = SCHOOL, fetchImpl = fetch, crypt = protect } = {}) {
+  constructor(directory, { origin = SCHOOL, fetchImpl = fetch, crypt = protect, signal } = {}) {
     this.directory = directory;
     this.path = join(directory, 'session.dpapi');
     this.origin = schoolOrigin(origin);
     this.fetch = fetchImpl;
     this.crypt = crypt;
+    this.signal = signal;
   }
 
   async load() {
+    this.signal?.throwIfAborted();
     if (this.value) return this.value;
     let encrypted;
-    try { encrypted = await readFile(this.path); }
+    try { encrypted = await readFile(this.path, { signal: this.signal }); }
     catch (error) {
       if (error.code === 'ENOENT') throw new AccessError('needs_login', 'Run npx @ivanbard/dd2l setup (npm run setup from source) to sign in.');
       throw error;
     }
     let value;
-    try { value = JSON.parse((await this.crypt(encrypted, true)).toString()); }
-    catch { throw new AccessError('needs_login', 'Saved session could not be unlocked. Run npx @ivanbard/dd2l setup (npm run setup from source).'); }
+    try { value = JSON.parse((await this.crypt(encrypted, true, this.signal)).toString()); }
+    catch {
+      this.signal?.throwIfAborted();
+      throw new AccessError('needs_login', 'Saved session could not be unlocked. Run npx @ivanbard/dd2l setup (npm run setup from source).');
+    }
     if (value.origin !== this.origin || !Array.isArray(value.cookies) || !value.csrf || !value.identity?.Identifier) {
       throw new AccessError('needs_login', 'Saved session does not match this school or is incomplete.');
     }
@@ -57,7 +62,9 @@ export class Session {
 
   async save(value) {
     await mkdir(this.directory, { recursive: true });
-    await atomicWrite(this.path, await this.crypt(Buffer.from(JSON.stringify(value))));
+    const encrypted = await this.crypt(Buffer.from(JSON.stringify(value)), false, this.signal);
+    this.signal?.throwIfAborted();
+    await atomicWrite(this.path, encrypted);
     this.value = value;
   }
 
@@ -69,13 +76,13 @@ export class Session {
   }
 
   async renew(value) {
-    const updated = await mintSession(this.origin, value, this.fetch);
+    const updated = await mintSession(this.origin, value, this.fetch, this.signal);
     await this.save(updated);
     return updated.token;
   }
 }
 
-async function mintSession(origin, value, fetchImpl) {
+async function mintSession(origin, value, fetchImpl, signal) {
     const url = new URL(origin);
     const cookies = value.cookies.filter(cookie => {
       const domain = String(cookie.domain).replace(/^\./, '');
@@ -87,7 +94,7 @@ async function mintSession(origin, value, fetchImpl) {
     const payload = await readJson(await request(`${origin}/d2l/lp/auth/oauth2/token`, {
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded',
         cookie: cookies.map(c => `${c.name}=${c.value}`).join('; '), 'x-csrf-token': value.csrf },
-      body: 'scope=*:*:*',
+      body: 'scope=*:*:*', signal,
     }, fetchImpl));
     if (typeof payload.access_token !== 'string' || !payload.access_token) throw new AccessError('invalid_response', 'Token exchange did not return an API token.');
     let exp;

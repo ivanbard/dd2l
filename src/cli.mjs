@@ -1,4 +1,5 @@
 import { mkdir, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { select, text, isCancel, cancel, log, outro } from '@clack/prompts';
@@ -6,13 +7,16 @@ import { BrightspaceClient, SCHOOL, schoolOrigin } from './client.mjs';
 import { Session, login, atomicWrite } from './session.mjs';
 import { Store, lock } from './store.mjs';
 import { Connector, sync } from './connector.mjs';
-import { runApp } from './app-runner.mjs';
+import { openWorkspace, runApp } from './app-runner.mjs';
+import { startBackground, stopBackground, watchForStop } from './background.mjs';
 import { renderBanner } from './cli-banner.mjs';
 
 const help = `dd2l — direct, read-only Brightspace connector (Windows, Node 24+)
 
 dd2l setup                          Guided school sign-in, then open the app and sync
-dd2l start                          Open the app and sync with your saved school session
+dd2l start                          Open the app and sync in the background
+dd2l start --foreground             Keep the app in this terminal until Ctrl+C
+dd2l stop                           Stop the background app and sync
 dd2l login                          Open Chrome for school sign-in and MFA
 dd2l courses                        List your course IDs and names
 dd2l audit [--course ID]             Audit one course (defaults to an accessible active course)
@@ -32,20 +36,41 @@ syllabus: --course ID               Choose the course without changing the sync 
 Data: %LOCALAPPDATA%\\dd2l (session protected for this Windows user; inventory is private local data).
 ChatGPT is optional in the UI; connector commands make no external model calls.`;
 
+const backgroundWorker = process.argv[2] === 'background-worker' && typeof process.send === 'function';
+
+function announceReady(url) {
+  return new Promise((resolve, reject) => {
+    if (!process.connected) { reject(new Error('The dd2l start command disconnected.')); return; }
+    process.send({ url }, error => error ? reject(error) : resolve());
+  });
+}
+
 async function main() {
-  const { positionals, values } = parseArgs({ allowPositionals: true, options: {
+  const { positionals, values: { foreground, ...values } } = parseArgs({ allowPositionals: true, options: {
     course: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, all: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    foreground: { type: 'boolean' },
   } });
-  const command = positionals[0];
+  const command = backgroundWorker ? 'start' : positionals[0];
   if (values.help || !command) { console.log(help); return; }
-  if (positionals.length > 1 || !['setup', 'start', 'login', 'courses', 'audit', 'syllabus', 'sync', 'status', 'logout'].includes(command)) throw new Error('Unknown command. Run dd2l --help.');
+  if (positionals.length > 1 || !['setup', 'start', 'stop', 'login', 'courses', 'audit', 'syllabus', 'sync', 'status', 'logout'].includes(command)) throw new Error('Unknown command. Run dd2l --help.');
+  if (foreground && command !== 'start') throw new Error('--foreground applies only to dd2l start.');
   if (!['audit', 'sync', 'syllabus'].includes(command) && Object.keys(values).length) throw new Error('Date/course options apply only to audit, syllabus and sync.');
   if (command === 'syllabus' && (values.from || values.to)) throw new Error('Calendar date options apply only to audit and sync.');
   if (values.all && (!['audit', 'sync'].includes(command) || values.course)) throw new Error('--all applies to audit/sync and cannot be combined with --course.');
   if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) throw new Error('This first connector requires Windows with LOCALAPPDATA.');
   const directory = join(process.env.LOCALAPPDATA, 'dd2l');
+  if (command === 'stop') {
+    console.log(await stopBackground(directory) ? 'dd2l stopped.' : 'No background dd2l worker is running.');
+    return;
+  }
   let selectedOrigin;
-  if (['setup', 'start'].includes(command)) console.log(`\n${renderBanner(process.stdout.columns)}\n`);
+  if (!backgroundWorker && ['setup', 'start'].includes(command)) console.log(`\n${renderBanner(process.stdout.columns)}\n`);
+  if (command === 'start' && !foreground && !backgroundWorker) {
+    const url = await startBackground();
+    log.info(`Your workspace → ${url}\ndd2l is running in the background. Run dd2l stop to shut it down.`);
+    await openWorkspace(url);
+    return;
+  }
   if (command === 'setup') {
     if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Run dd2l setup in an interactive terminal.');
     log.info('Read-only access. Coursework is stored unencrypted on this PC.');
@@ -65,13 +90,16 @@ async function main() {
     } else selectedOrigin = school;
   }
   await mkdir(directory, { recursive: true });
+  const backgroundId = backgroundWorker ? randomUUID() : undefined;
+  const controller = new AbortController();
   // Status is read-only and can inspect a running worker without taking its lock.
-  const release = command === 'status' ? async () => {} : await lock(directory);
+  const release = command === 'status' ? async () => {} : await lock(directory, { backgroundId });
+  const stopWatching = backgroundId ? watchForStop(directory, backgroundId, controller) : undefined;
   let store;
   try {
     store = new Store(directory);
     const origin = ['status', 'logout'].includes(command) ? SCHOOL : schoolOrigin(selectedOrigin ?? store.getMeta('school_origin') ?? SCHOOL);
-    const session = new Session(directory, { origin });
+    const session = new Session(directory, { origin, signal: controller.signal });
     const client = new BrightspaceClient(session, { origin });
     const connector = new Connector(client, store);
     if (command === 'login' || command === 'setup') {
@@ -87,10 +115,11 @@ async function main() {
     }
     if (command === 'start' || command === 'setup') {
       if (command === 'setup') log.info(`Coursework and grades will be cached in:\n${directory}`);
-      await runApp(connector, { onUpdate: async summary => {
+      if (backgroundWorker) await session.load();
+      await runApp(connector, { controller, onReady: backgroundWorker ? announceReady : undefined, onUpdate: async summary => {
         await atomicWrite(join(directory, 'summary.json'), JSON.stringify(summary, null, 2));
       } });
-      outro('dd2l stopped. Your cached coursework is saved.');
+      if (!backgroundWorker) outro('dd2l stopped. Your cached coursework is saved.');
     } else if (command === 'courses') {
       const { enrollments } = await connector.courses();
       console.log(JSON.stringify({ complete: enrollments.complete, courses: enrollments.data.map(item => ({
@@ -107,7 +136,6 @@ async function main() {
       };
       if (command === 'audit') await report(await connector.audit(values));
       else {
-        const controller = new AbortController();
         const stop = () => controller.abort();
         process.on('SIGINT', stop);
         process.on('SIGTERM', stop);
@@ -131,12 +159,16 @@ async function main() {
     if (store && error.code === 'needs_login') store.meta('state', { state: 'needs_login', updatedAt: new Date().toISOString() });
     if (error.code === 'needs_login' && ['start', 'setup'].includes(command)) error.message += ' Run dd2l setup to sign in and restart.';
     throw error;
-  } finally { store?.close(); await release(); }
+  } finally {
+    try { store?.close(); await stopWatching?.(); }
+    finally { await release(); }
+  }
 }
 
 main().catch(error => {
   const message = `${error.code || 'error'}: ${error.message}`;
-  if (['setup', 'start'].includes(process.argv[2]) && process.stdout.isTTY) log.error(message);
+  if (backgroundWorker && process.connected) process.send({ error: error.message, code: error.code }, () => {});
+  else if (['setup', 'start'].includes(process.argv[2]) && process.stdout.isTTY) log.error(message);
   else console.error(message);
   process.exitCode = 1;
 });
