@@ -11,14 +11,14 @@ export function withoutCredentials(value) {
   }));
 }
 
-export async function lock(directory) {
+export async function lock(directory, { backgroundId } = {}) {
   await mkdir(directory, { recursive: true });
   const path = join(directory, 'worker.lock');
-  const id = randomUUID();
+  const id = backgroundId ?? randomUUID();
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const handle = await open(path, 'wx', 0o600);
-      try { await handle.writeFile(JSON.stringify({ pid: process.pid, id })); } finally { await handle.close(); }
+      try { await handle.writeFile(JSON.stringify({ pid: process.pid, id, background: !!backgroundId })); } finally { await handle.close(); }
       return async () => {
         const current = JSON.parse(await readFile(path, 'utf8'));
         if (current.id === id) await rm(path);

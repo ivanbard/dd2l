@@ -16,12 +16,14 @@ Stop the worker and run `logout` before switching accounts or schools.
 
 The guided source-checkout path is `npm ci`, then `npm run setup`. Setup asks
 before connecting onQ, completes school sign-in, opens the UI, and runs sync in
-the same terminal. Use `npm start -- start` on later launches. Keep the terminal
-open; Ctrl+C stops both. If sign-in expires, rerun setup. Collection remains
-incremental, with the same batching and 15-minute cadence described below.
+the same terminal, where Ctrl+C stops both. Use `npm start -- start` on later launches
+to open the UI and sync in the background. You can close the terminal and later run
+`npm start -- stop` to shut down the worker. Use `npm start -- start --foreground`
+to run with the saved session in the terminal. If sign-in expires, rerun setup.
+Collection remains incremental, with the same batching and 15-minute cadence described below.
 
-The npm package exposes `dd2l setup` and `dd2l start` (or `npx @ivanbard/dd2l setup` and
-`npx @ivanbard/dd2l start` without a global install) once published. It has no interactive
+The npm package exposes `dd2l setup`, `dd2l start`, and `dd2l stop` once published.
+Use `npx @ivanbard/dd2l <command>` without a global install. It has no interactive
 install hook. The repository has not been published by this setup change.
 
 For manual operation:
@@ -47,7 +49,7 @@ npm run audit -- --all
 npm run sync -- --all
 ```
 
-Replace `COURSE_ID` with the numeric ID. `sync` keeps running in the terminal until Ctrl+C; shutdown waits for the current bounded audit to finish. Without `--course`, sync reuses the last selected course and pins that choice for subsequent polls. Keep the computer and terminal running. If the school session expires, the worker stops with `needs_login`; run `login`, then restart `sync`. Temporary failures back off, and server retry guidance is respected. Concurrent mutating commands are prevented by a process lock; `status` can inspect a running worker.
+Replace `COURSE_ID` with the numeric ID. `sync` keeps running in the terminal until Ctrl+C. Without `--course`, sync reuses the last selected course and pins that choice for subsequent polls. Keep the computer and terminal running. If the school session expires, the worker stops with `needs_login`; run `login`, then restart `sync`. Temporary failures back off, and server retry guidance is respected. Concurrent mutating commands are prevented by a process lock; `status` can inspect a running worker.
 
 `--all` rotates through up to five accessible course offerings per pass, including historical courses still accessible to this account. It preserves the pinned single-course selection. Each course's assignment, document and discussion cursors are saved after its audit commits; another pass resumes the remaining objects. Sync waits 15 minutes between passes, so a full sweep can take multiple polling intervals. A rate-limit response stops further reads in that pass and honors the server's retry delay.
 
