@@ -18,14 +18,16 @@ import { componentDocument } from './component-frame.mjs';
 const root = fileURLToPath(new URL('../ui/', import.meta.url));
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 const workspaceScope = inventory => inventory.scope ? createHash('sha256').update(JSON.stringify([inventory.scope, inventory.origin || 'demo'])).digest('hex') : null;
-const sourcesAvailable = (before, after, sources, course) => {
-  if (workspaceScope(before) !== workspaceScope(after)) return false;
+const sourceAvailability = (before, after, course) => {
+  if (workspaceScope(before) !== workspaceScope(after)) return null;
   const currentSources = new Map(taskCatalogue(after, course).map(source => [source.id, source]));
-  return sources.every(source => {
+  return source => {
     const current = currentSources.get(source.id);
     return current && (current.status === source.status || !['missing', 'inaccessible', 'not_configured'].includes(current.status));
-  });
+  };
 };
+const previewCards = sources => sources.map(({ id, title, url, courseName, stale, excerpt }) =>
+  ({ id, title, url, courseName, stale, excerpt: excerpt.length > 420 ? `${excerpt.slice(0, 420).trimEnd()}…` : excerpt }));
 
 function signInPage(connected, first = false) {
   const title = connected ? (first ? "You're using your ChatGPT plan" : 'ChatGPT connected') : 'Sign-in did not complete';
@@ -119,14 +121,26 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
           res.on('close', abort);
           try {
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
-            const onSources = req.headers.accept === 'application/x-ndjson' ? (current, candidates) => {
-              if (streaming || res.destroyed || signal.aborted || !candidates.length) return;
-              const sources = candidates.slice(0, 2).map(({ title, url, courseName, stale, excerpt }) =>
-                ({ title, url, courseName, stale, excerpt: excerpt.length > 420 ? `${excerpt.slice(0, 420).trimEnd()}…` : excerpt }));
-              streaming = true;
-              headers(200, 'application/x-ndjson');
-              res.write(`${JSON.stringify({ type: 'sources', scope: workspaceScope(current), sources })}\n`);
+            const publish = req.headers.accept === 'application/x-ndjson' ? (current, event) => {
+              if (res.destroyed || signal.aborted) return;
+              if (!streaming) {
+                headers(200, 'application/x-ndjson');
+                streaming = true;
+              }
+              res.write(`${JSON.stringify({ ...event, scope: workspaceScope(current) })}\n`);
             } : undefined;
+            let previewSources = [];
+            const onSources = publish && ((current, candidates) => {
+              if (previewSources.length || !candidates.length) return;
+              previewSources = candidates.slice(0, 2);
+              publish(current, { type: 'sources', sources: previewCards(previewSources) });
+            });
+            const onProgress = publish && ((current, candidates, reading) => {
+              if (reading.type === 'workspace') { publish(current, reading); return; }
+              const sources = candidates.filter(source => reading.sourceIds.includes(source.id))
+                .map(({ id, title, url, stale }) => ({ id, title, url, stale }));
+              publish(current, { type: 'reading', text: reading.text, sources });
+            });
             const target = requirementsAssignment(inventory, q, course);
             const direct = target && await composeAssignmentRequirements(inventory, target, q,
               () => readInventory(inventoryPath, undefined, target.course),
@@ -135,7 +149,7 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
             const result = direct ||
               await composeTaskWorkspace(llm, inventory, request, model, course, context, signal, refreshInventory,
                 createResearch({ connector, inventoryPath, scope: course, accountScope: inventory.scope || '', signal }),
-                { previous: components || canvas, onSources });
+                { previous: components || canvas, onSources, onProgress });
             const { task } = result;
             const evidenceInventory = result.inventory || inventory;
             if (task.workspace.question) {
@@ -145,30 +159,36 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
               if (choices.length > 1) task.workspace.choices = choices;
               send(200, task); return;
             }
-            const firstCourse = task.sources[0]?.course;
-            const evidenceCourse = task.sources.every(source => source.course === firstCourse) ? firstCourse : course;
+            const evidence = [...task.sources, ...previewSources];
+            const firstCourse = evidence[0]?.course;
+            const evidenceCourse = evidence.every(source => source.course === firstCourse) ? firstCourse : course;
             const refreshEvidence = () => readInventory(inventoryPath, undefined, evidenceCourse);
+            const checkEvidence = current => sourceAvailability(evidenceInventory, current, course);
             try {
               if (result.warning) {
-                if (!sourcesAvailable(evidenceInventory, refreshEvidence(), task.sources, course)) {
+                const available = checkEvidence(refreshEvidence());
+                if (!available || !task.sources.every(available)) {
                   send(409, { error: 'Coursework access changed during generation. Refresh before continuing.' }); return;
                 }
                 send(200, { ...task, answerWarning: result.warning }); return;
               }
               const generated = direct ? readingProgram(task.workspace.title, task.workspace.goal,
-                await llm.explainAssignmentRequirements(q, model, task.sources, signal)) : result.program;
+                await llm.explainAssignmentRequirements(q, model, task.sources, signal,
+                  onProgress && (event => onProgress(evidenceInventory, task.sources, event)))) : result.program;
               const standard = validComponents(generated, task.sources);
               if (!standard && !validCanvas(generated)) throw new Error('Invalid generated workspace');
               const currentInventory = refreshEvidence();
-              if (!sourcesAvailable(evidenceInventory, currentInventory, task.sources, course)) {
+              const available = checkEvidence(currentInventory);
+              if (!available || !task.sources.every(available)) {
                 send(409, { error: 'Coursework access changed during generation. Refresh before continuing.' }); return;
               }
               send(200, { [standard ? 'components' : 'canvas']: generated, answer: generated.answer,
-                scope: workspaceScope(currentInventory), ...task });
+                scope: workspaceScope(currentInventory), brief: result.brief,
+                ...(publish && { previewSources: previewCards(previewSources.filter(available)) }), ...task });
             } catch (error) {
               if (controller.signal.aborted) throw error;
-              const currentInventory = refreshEvidence();
-              if (!sourcesAvailable(evidenceInventory, currentInventory, task.sources, course)) {
+              const available = checkEvidence(refreshEvidence());
+              if (!available || !task.sources.every(available)) {
                 send(409, { error: 'Coursework access changed. Refresh before continuing.' }); return;
               }
               send(200, { ...task, answerWarning: error.public ? error.message : 'AI explanation is unavailable. Your selected sources are available below.' });

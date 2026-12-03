@@ -168,7 +168,7 @@ test('a grounded reading is composed in one call from the supplied excerpts', as
     assert.equal(input.sources[0].text, 'Read chapter 8 before the seminar.');
     assert.equal(input.sources[0].url, undefined);
     return stream(event({ type: 'response.output_text.delta', delta: JSON.stringify({
-      result: { title: 'Seminar', answer: 'Read chapter 8 [1].' },
+      result: { blocks: ['Read chapter 8 [1].'], title: 'Seminar' },
     }) }) + event({ type: 'response.completed' }));
   });
   await connect(llm);
@@ -188,10 +188,10 @@ test('requirements prose uses one compact request and translates only verified c
     const body = JSON.parse(options.body);
     assert.equal(body.model, 'chosen-model');
     assert.equal(body.store, false);
-    assert.deepEqual(body.text.format.schema.required, ['answer']);
+    assert.deepEqual(body.text.format.schema.required, ['blocks']);
     assert.deepEqual(JSON.parse(body.input[0].content), { question: 'What are the requirements?',
       sources: [{ citation: 1, title: 'Marking criteria', text: 'Allow five minutes for questions.', stale: false }] });
-    return stream(event({ type: 'response.output_text.delta', delta: JSON.stringify({ answer: output }) }) + event({ type: 'response.completed' }));
+    return stream(event({ type: 'response.output_text.delta', delta: JSON.stringify({ blocks: [output] }) }) + event({ type: 'response.completed' }));
   });
   await connect(llm);
   const explain = () => llm.explainAssignmentRequirements('What are the requirements?', 'chosen-model',
@@ -247,10 +247,13 @@ test('canvas generation uses the existing model connection, bounded program sche
     { program, state: { inputs: { notes: { value: 'My progress', checked: false } } } }), program);
 });
 
-test('Mantine generation uses the existing model connection, source-bound components and prior drafts', async t => {
+test('Mantine generation streams a cited brief before the workspace and preserves prior drafts', { timeout: 10_000 }, async t => {
   const program = { title: 'Report desk', goal: 'Finish the report', answer: 'Review the requirements.', layout: 'columns',
     sections: [{ id: 'requirements', type: 'reading', title: 'Requirements', text: 'Read chapter 8.', sourceIds: ['verified-source'] }] };
   let malicious = false;
+  const finish = Promise.withResolvers();
+  const published = Promise.withResolvers();
+  const emitted = [];
   const { llm } = await fixture(t, async (url, options) => {
     if (url.endsWith('/oauth/token')) return Response.json(tokens);
     const body = JSON.parse(options.body), input = JSON.parse(body.input[0].content);
@@ -260,12 +263,33 @@ test('Mantine generation uses the existing model connection, source-bound compon
     assert.match(body.instructions, /state\.inputs\.cutoff\?\.value/);
     assert.equal(input.sources[0].url, undefined);
     assert.equal(input.previousWorkspace.state.draft, 'My work');
-    const output = { result: { program: malicious ? { ...program, js: 'bad()' } : program } };
-    return stream(event({ type: 'response.output_text.delta', delta: JSON.stringify(output) }) + event({ type: 'response.completed' }));
+    if (malicious) return stream(event({ type: 'response.output_text.delta',
+      delta: JSON.stringify({ result: { brief: [], program: { ...program, js: 'bad()' } } }) }) + event({ type: 'response.completed' }));
+    const encoder = new TextEncoder();
+    return new Response(new ReadableStream({ async start(controller) {
+      const send = delta => controller.enqueue(encoder.encode(event({ type: 'response.output_text.delta', delta })));
+      send('{"result":{"brief":["Review \\');
+      send('"chapter 8\\" [1]."');
+      send(',"Unavailable [2]."]');
+      await finish.promise;
+      send(`,"program":${JSON.stringify(program)}}}`);
+      controller.enqueue(encoder.encode(event({ type: 'response.completed' })));
+      controller.close();
+    } }));
   });
   await connect(llm);
-  const generate = () => llm.respondWorkspace('Finish my report', 'chosen-model', { sources: [{ id: 'verified-source', excerpt: 'Read chapter 8.', url: 'https://school.example' }], courses: [] }, null, { program, state: { draft: 'My work' } });
-  assert.deepEqual((await generate()).program, program);
+  const generate = () => llm.respondWorkspace('Finish my report', 'chosen-model', { sources: [{ id: 'verified-source', excerpt: 'Read chapter 8.', url: 'https://school.example' }], courses: [] }, null,
+    { program, state: { draft: 'My work' } }, undefined, progress => {
+      emitted.push(progress);
+      if (progress.type === 'reading') published.resolve();
+    });
+  const result = generate();
+  try {
+    await Promise.race([published.promise, result]);
+    assert.deepEqual(emitted, [{ type: 'workspace' },
+      { type: 'reading', text: 'Review "chapter 8" [verified-source].', sourceIds: ['verified-source'] }]);
+  } finally { finish.resolve(); }
+  assert.deepEqual(await result, { program, brief: [{ text: 'Review "chapter 8" [verified-source].', sourceIds: ['verified-source'] }] });
   malicious = true;
   await assert.rejects(generate(), /could not be verified/);
 });

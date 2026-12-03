@@ -195,7 +195,7 @@ export const readingProgram = (title, goal, reading) => ({ title, goal, answer: 
   sections: [{ id: 'reading', title: 'Answer', type: 'reading', ...reading }] });
 
 export async function composeTaskWorkspace(llm, inventory, query, model, course, context, signal, refresh = () => inventory, research = null,
-  { previous = null, onSources } = {}) {
+  { previous = null, onSources, onProgress } = {}) {
   let accountScope = inventory.scope;
   const checkedInventory = value => {
     if (accountScope && value.scope !== accountScope) throw fail('School account changed or its cache was cleared. Start a new request.');
@@ -216,7 +216,7 @@ export async function composeTaskWorkspace(llm, inventory, query, model, course,
     try {
       reply = await llm.respondWorkspace(query, model, { sources, courses, now: new Date().toISOString(),
         ...(research ? { browsing: { available: round < 4 && research.available, remaining: round < 4 ? research.remaining : 0, history: research.history } } : {}),
-      }, context, previous, signal);
+      }, context, previous, signal, onProgress && (event => onProgress(current, sources, event)));
     } catch (error) {
       signal?.throwIfAborted();
       if (!sources.length) throw error;
@@ -238,8 +238,9 @@ export async function composeTaskWorkspace(llm, inventory, query, model, course,
     const standard = program && validComponents(program, sources);
     if (!question && !standard && !validCanvas(program)) throw fail('The generated workspace could not be verified. Please retry.');
     const ids = standard ? new Set([...componentSourceIds(program),
+      ...(reply.brief || []).flatMap(block => block.sourceIds),
       ...[...JSON.stringify(program).matchAll(/\[([\w-]{24})\]/g)].map(match => match[1])]) : new Set();
     const selection = question ? [] : ids.size ? sources.filter(source => ids.has(source.id)) : sources;
-    return { task: workspace(title, program?.goal || query, question, selection), program, inventory: current };
+    return { task: workspace(title, program?.goal || query, question, selection), program, brief: reply.brief, inventory: current };
   }
 }

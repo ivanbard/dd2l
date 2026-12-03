@@ -1,4 +1,5 @@
 import { validAnswerView } from './answer-view.js';
+import { externalLink } from './assignment-workspace.js';
 
 const element = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -6,6 +7,22 @@ const element = (tag, text, className) => {
   if (className) node.className = className;
   return node;
 };
+
+export function appendReading(target, text, sources) {
+  const paragraph = element('p');
+  let end = 0;
+  for (const token of text.matchAll(/\[([\w-]{24})\]|\*\*([^*\n]+)\*\*/g)) {
+    paragraph.append(text.slice(end, token.index));
+    const source = sources.find(item => item.id === token[1]);
+    if (source) {
+      const link = externalLink(source.url, `Open ${source.title} in Brightspace${source.stale ? ' · Stale cache' : ''}`);
+      paragraph.append(link);
+    } else paragraph.append(token[2] ? element('strong', token[2]) : token[0]);
+    end = token.index + token[0].length;
+  }
+  paragraph.append(text.slice(end));
+  target.append(paragraph);
+}
 
 function references(ids, sources) {
   const links = element('div', undefined, 'answer-references');

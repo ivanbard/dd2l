@@ -28,9 +28,10 @@ function sourceTitle(tag, source, demo, label) {
 export function renderSourcePreview(target, sources, demo) {
   const cards = sources.map(source => {
     const card = element('article', undefined, 'assignment-card');
+    const excerpt = source.excerpt.length > 420 ? `${source.excerpt.slice(0, 420).trimEnd()}…` : source.excerpt;
     card.append(sourceTitle('h3', source, demo, `Open ${source.title} in Brightspace`),
       element('p', `${source.courseName} · ${source.stale ? 'Stale cache' : 'Cached'}`, 'source-meta'),
-      element('p', source.excerpt, 'assignment-text'));
+      element('p', excerpt, 'assignment-text'));
     return card;
   });
   target.querySelector('.assignment-grid').replaceChildren(...cards);

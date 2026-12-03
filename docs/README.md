@@ -93,8 +93,12 @@ named courses, prior sources, and new connector findings. It sends up to 12
 sources with excerpts of up to 2,200 characters of source text, along with
 accessible course names and any prior workspace context. The model can return a
 cited answer, interactive program, clarification, or request to look up evidence.
-The browser shows up to two cached source excerpts and links while the response
-is being prepared.
+The browser shows up to two cached source excerpts, then displays complete
+cited paragraphs or bullets as the model writes them. Interactive workspaces
+can lead with a short brief above a placeholder while the program is generated.
+Once the result is ready, the browser scrolls to the placeholder and fades it
+into the finished answer or interactive workspace. Verified cached sources
+remain above the result and can be found by scrolling back up.
 When evidence is missing, stale, or needs a current check, the model can request
 read-only connector operations. It can discover courses and course
 areas, read discovered content files, assignment details/rubrics/own status and
