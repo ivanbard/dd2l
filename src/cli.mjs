@@ -2,8 +2,9 @@ import { mkdir, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { select, text, isCancel, cancel, log, outro } from '@clack/prompts';
+import { autocomplete, text, isCancel, cancel, log, outro } from '@clack/prompts';
 import { BrightspaceClient, SCHOOL, schoolOrigin } from './client.mjs';
+import { schoolOptions } from './schools.mjs';
 import { Session, login, atomicWrite } from './session.mjs';
 import { Store, lock } from './store.mjs';
 import { Connector, sync } from './connector.mjs';
@@ -97,8 +98,8 @@ async function main() {
   if (command === 'setup') {
     if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Run dd2l setup in an interactive terminal.');
     log.info('Read-only access. Coursework is stored unencrypted on this PC.');
-    const school = await select({ message: 'Select your school', options: [
-      { value: SCHOOL, label: 'Queen\'s University', hint: 'onQ · connect and collect coursework' },
+    const school = await autocomplete({ message: 'Select your school', options: [
+      ...schoolOptions,
       { value: 'not-listed', label: 'My school isn\'t listed', hint: 'enter a Brightspace URL' },
     ] });
     if (isCancel(school)) { cancel('Setup cancelled. No school connection was made.'); return; }

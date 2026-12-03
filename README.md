@@ -1,17 +1,17 @@
 # dd2l
 
-dd2l is a local companion for Queen's onQ (D2L Brightspace). Sync your courses,
+dd2l is a local companion for D2L Brightspace, including Queen's onQ. Sync your courses,
 search your materials, and get help with coursework without digging through menus.
 
 ## What it does
 
 - Collects accessible course materials, assignments, grades, and announcements.
-- Searches your local course cache and links back to sources in onQ.
+- Searches your local course cache and links back to sources in Brightspace.
 - Connects to ChatGPT to answer questions and build interactive study workspaces.
 - Creates a weekly brief you can copy or share with a personal agent.
 
 The connector is read-only: it does not submit work or change your coursework.
-Other Brightspace schools can be entered during setup, but have not been verified.
+Search for your school during setup, or enter its Brightspace address if it is not listed.
 
 ## Quickstart
 
@@ -21,7 +21,7 @@ You need Windows, Node.js 24 or newer, and Google Chrome.
 npx @ivanbard/dd2l setup
 ```
 
-Sign in to your school in Chrome, including MFA. Setup opens dd2l and starts syncing;
+Select your school, then sign in through Chrome, including MFA. Setup opens dd2l and starts syncing;
 keep the terminal open and press Ctrl+C to stop. The first sync is incremental, so
 some materials may take longer to appear.
 
