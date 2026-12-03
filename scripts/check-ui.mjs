@@ -128,7 +128,7 @@ try {
     return { counts, busy };
   });
   assert.deepEqual(loaderLifetime, { counts: [1, 1, 0], busy: 'false' });
-  assert.equal(await page.locator('.widget').count(), 3);
+  assert.equal(await page.locator('#widget-grid > .widget').count(), 3);
   assert.match(await page.locator('#widget-deadlines').textContent(), /Assignment 3/);
   assert.match(await page.locator('#widget-announcements').textContent(), /Midterm review/);
   assert.match(await page.locator('#heading').evaluate(element => getComputedStyle(element).fontFamily), /^"?Manrope\b/);
@@ -221,10 +221,10 @@ try {
   await page.locator('#widget-deadlines.size-1x1.col-1').waitFor();
   await page.locator('#customize-widgets').click();
   await page.locator('#widget-announcements').getByRole('button', { name: 'Remove', exact: true }).click();
-  assert.equal(await page.locator('.widget').count(), 2);
+  assert.equal(await page.locator('#widget-grid > .widget').count(), 2);
   await page.locator('#add-widget').click();
   await page.locator('#panel-body').getByRole('button', { name: 'Class announcements' }).click();
-  assert.equal(await page.locator('.widget').count(), 3);
+  assert.equal(await page.locator('#widget-grid > .widget').count(), 3);
   await page.locator('#customize-widgets').click();
   const pickerRead = gate();
   waits.set('/api/home/shortcuts', pickerRead);

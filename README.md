@@ -45,8 +45,13 @@ materials enter the same cache used by search and sync. This covers accessible
 course content, assignment instructions/rubrics/attachments, your submission or
 quiz history, discussions, grades, announcements and calendar information.
 
-Adaptive requests use planning followed by interface generation from selected
-excerpts. Live research adds planning turns, bounded to four read rounds and eight
+Straightforward questions about a named assignment's requirements use one model
+call when the necessary coursework is cached. If the cache is incomplete, dd2l
+checks the assignment and course content in Brightspace. If it cannot retrieve
+the requirements, it shows the verified assignment details and direct link.
+Other requests start with a small set of locally ranked excerpts. One model
+call can provide a cited answer or build an interactive workspace. Live research
+adds turns, bounded to four read rounds and eight
 connector operations per request. The model normally returns a validated composition
 of Mantine components inside an isolated frame. Specialized generated HTML/CSS
 and JavaScript tools remain available in the network-blocked custom canvas and worker.

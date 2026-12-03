@@ -1,31 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { taskCatalogue, planningCatalogue, buildTaskWorkspace, composeTaskWorkspace, validTaskContext } from '../src/task-workspace.mjs';
+import { taskCatalogue, selectCoursework, buildTaskWorkspace, composeTaskWorkspace, validTaskContext } from '../src/task-workspace.mjs';
 import { demoInventory } from '../src/ui-demo.mjs';
 import { projectInventory } from '../src/ui-data.mjs';
 
 const plan = (sources, goal = 'Prepare for my seminar') => ({ title: 'Seminar preparation', goal, question: '',
   sections: [{ title: 'Understand and practice', purpose: 'Read these before preparing questions', sourceIds: sources.map(source => source.id) }] });
 
-test('planning sees varied coursework without an assignment matcher or exact query overlap', async () => {
+test('one response sees varied coursework without an assignment matcher or exact query overlap', async () => {
   const inventory = demoInventory();
   const request = 'I feel behind and want to make the best use of my afternoon';
   let planned = false;
-  const result = await composeTaskWorkspace({ planWorkspace: async (q, model, input, context) => {
+  const { task: result } = await composeTaskWorkspace({ respondWorkspace: async (q, model, input, context) => {
     planned = true;
     assert.equal(q, request);
     assert.equal(model, 'selected-model');
     assert.equal(context, null);
-    assert.ok(input.catalogue.some(source => source.course.includes('ELEC 425')));
-    assert.ok(input.catalogue.some(source => source.course.includes('PSYC 100')));
-    const sources = input.catalogue.filter(source => source.category === 'assignment').slice(0, 2);
-    return plan(sources, 'Prioritize coursework across my classes');
+    const elec = input.sources.find(source => source.courseName.includes('ELEC 425'));
+    const psyc = input.sources.find(source => source.courseName.includes('PSYC 100'));
+    assert.ok(elec && psyc);
+    return { title: 'Prioritize coursework across my classes', reading: { text: 'Review upcoming work', sourceIds: [elec.id, psyc.id] } };
   } }, inventory, request, 'selected-model', '', null);
   assert.ok(planned);
   assert.equal(result.workspace.kind, 'task');
-  assert.equal(result.workspace.goal, 'Prioritize coursework across my classes');
+  assert.equal(result.workspace.goal, request);
   assert.equal(new Set(result.sources.map(source => source.course)).size, 2);
-  assert.equal(result.workspace.sections[0].title, 'Understand and practice');
+  assert.equal(result.workspace.sections[0].title, 'Sources');
   assert.ok(result.sources.every(source => source.excerpt && source.url));
 });
 
@@ -47,16 +47,18 @@ test('course scope is enforced and generated IDs, URLs, unsupported properties a
   assert.equal(validTaskContext({ goal: 'x'.repeat(1001), sourceIds: [] }), false);
 });
 
-test('follow-up context reaches planning and can be replaced by a new goal', async () => {
+test('follow-up context reaches the model and can be replaced by a new goal', async () => {
   const inventory = demoInventory();
   const first = taskCatalogue(inventory).find(source => source.category === 'rubric');
   const context = { goal: 'Finish the filter design report', sourceIds: [first.id] };
-  const result = await composeTaskWorkspace({ planWorkspace: async (q, model, { catalogue }, previous) => {
+  const query = 'Actually help me prepare for psychology instead';
+  const { task: result } = await composeTaskWorkspace({ respondWorkspace: async (q, model, { sources }, previous) => {
     assert.deepEqual(previous, context);
     assert.equal(q, 'Actually help me prepare for psychology instead');
-    return plan(catalogue.filter(source => source.course.includes('PSYC') && source.category === 'content'), 'Prepare for psychology');
-  } }, inventory, 'Actually help me prepare for psychology instead', 'model', '', context);
-  assert.equal(result.workspace.context.goal, 'Prepare for psychology');
+    const ids = sources.filter(source => source.courseName.includes('PSYC')).map(source => source.id);
+    return { title: 'Prepare for psychology', reading: { text: 'Review the notes', sourceIds: ids } };
+  } }, inventory, query, 'model', '', context);
+  assert.equal(result.workspace.context.goal, query);
   assert.ok(result.sources.every(source => source.course === '102'));
 });
 
@@ -68,26 +70,23 @@ test('clarification and missing evidence remain workspaces instead of fabricated
   assert.deepEqual(result.workspace.context.sourceIds, []);
 });
 
-test('catalogue bounds retain course/category diversity and are disclosed', () => {
+test('a bounded shortlist retains cross-course coverage and ranks numbered titles without a prompt-specific rule', () => {
   const sources = Array.from({ length: 600 }, (_, index) => ({ id: `${index}`, course: '1', courseName: 'Large course',
     category: 'content', title: `Lecture ${index}`, text: 'Calculus', url: 'https://school.example' }));
   sources.push({ id: 'small', course: '2', courseName: 'Small course', category: 'quizzes', title: 'Midterm', text: 'Memory' });
-  const catalogue = planningCatalogue(sources, 'Calculus');
-  assert.equal(catalogue.length, 400);
-  assert.ok(catalogue.some(source => source.id === 'small'));
-  const result = buildTaskWorkspace(plan([sources[0]]), sources.slice(0, 400), 400, sources.length);
-  assert.equal(result.workspace.catalogueCount, 400);
-  assert.equal(result.workspace.total, 601);
+  const courses = [{ id: '1', name: 'MATH 101' }, { id: '2', name: 'PSYC 102' }];
+  const selected = selectCoursework(sources, 'Calculus', courses);
+  assert.equal(selected.length, 12);
+  assert.ok(selected.some(source => source.id === 'small'));
+  assert.equal(selectCoursework(sources, 'info on lecture21 in MATH 101', courses)[0].title, 'Lecture 21');
 });
 
-test('source identities survive unrelated inventory additions, and revoked records are rechecked after planning', async () => {
+test('source identities survive unrelated inventory additions', () => {
   const inventory = demoInventory();
   const original = taskCatalogue(inventory);
   const changed = structuredClone(inventory);
   changed.sources.unshift({ ...changed.sources[0], id: 'new-key#0', title: 'New unrelated source' });
   assert.deepEqual(taskCatalogue(changed).slice(1).map(source => source.id), original.map(source => source.id));
-  await assert.rejects(composeTaskWorkspace({ planWorkspace: async (q, model, { catalogue }) => plan(catalogue.slice(0, 1)) },
-    inventory, 'Help me study', 'model', '', null, undefined, () => ({ courses: [], sources: [], assignments: [] })), /verified|account changed/);
 });
 
 test('quiz details, released grades and feedback are available without raw API fields or hidden data', () => {

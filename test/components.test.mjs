@@ -58,23 +58,28 @@ test('the production API composes components, binds prior drafts to account scop
   const enrollments = { key: 'enrollments', category: 'enrollments', complete: true, outcome: 'available',
     data: [{ OrgUnit: { Id: 1, Name: 'Course' }, Access: { CanAccess: true } }] };
   const reading = { key: 'reading', category: 'content_file', course: '1', outcome: 'available', data: { text: 'Verified report requirement.' } };
-  store.commit(identity, origin, [enrollments, reading], {}, enrollments);
-  let revoke = false;
+  const extra = { ...reading, key: 'extra', data: { text: 'Additional reference.' } };
+  store.commit(identity, origin, [enrollments, reading, extra], {}, enrollments);
+  let revoke = false, revokeExtra = false, responseGate;
   const server = createUiServer({ inventoryPath: store.path, llm: {
-    planWorkspace: async (q, model, { catalogue }) => ({ title: 'Report', goal: q, question: '',
-      sections: [{ title: 'Requirements', purpose: 'Finish the report', sourceIds: [catalogue[0].id] }] }),
-    generateWorkspace: async (q, model, sources, previous) => {
+    respondWorkspace: async (q, model, { sources }, context, previous, signal, onProgress) => {
       if (previous) assert.equal(previous.state.draft, 'My outline');
+      const brief = { text: `Read the report requirements [${sources[0].id}].`, sourceIds: [sources[0].id] };
+      onProgress?.({ type: 'workspace' });
+      onProgress?.({ type: 'reading', ...brief });
+      await responseGate;
       if (revoke) store.commit(identity, origin, [{ ...reading, outcome: 'denied', data: null }], {}, enrollments);
-      return { title: 'Report', goal: q, answer: 'Review the evidence.', layout: 'columns', sections: [
+      if (revokeExtra) store.commit(identity, origin, [{ ...extra, outcome: 'denied', data: null }], {}, enrollments);
+      return { brief: [brief], program: { title: 'Report', goal: q, answer: 'Review the evidence.', layout: 'columns', sections: [
         { id: 'requirements', type: 'reading', title: 'Requirements', text: sources[0].excerpt, sourceIds: [sources[0].id] },
-      ] };
+      ] } };
     },
   } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.close(); server.closeAllConnections(); store.close(); await rm(directory, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${server.address().port}`;
-  const post = body => fetch(`${base}/api/llm/answer`, { method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json' },
+  const post = (body, accept = 'application/json') => fetch(`${base}/api/llm/answer`, { method: 'POST',
+    signal: AbortSignal.timeout(5_000), headers: { Origin: base, 'Content-Type': 'application/json', Accept: accept },
     body: JSON.stringify({ q: 'Finish the report', model: 'model', consent: true, course: '1', ...body }) });
   const first = await (await post({})).json();
   assert.equal(first.components.layout, 'columns');
@@ -82,8 +87,51 @@ test('the production API composes components, binds prior drafts to account scop
   components.state.draft = 'My outline';
   assert.equal((await post({ components, scope: 'wrong' })).status, 409);
   assert.equal((await post({ components, scope: first.scope })).status, 200);
+  const gate = Promise.withResolvers();
+  responseGate = gate.promise;
+  try {
+    assert.equal((await post({ consent: false }, 'application/x-ndjson')).status, 400);
+    const stream = await post({}, 'application/x-ndjson');
+    assert.equal(stream.headers.get('content-type'), 'application/x-ndjson');
+    const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+    let received = '';
+    while (received.split('\n').length < 4) {
+      const { value, done } = await reader.read();
+      assert.equal(done, false);
+      received += value;
+    }
+    const [preview, building, reading] = received.split('\n').slice(0, 3).map(line => JSON.parse(line));
+    assert.equal(preview.type, 'sources');
+    assert.equal(preview.scope, first.scope);
+    assert.equal(preview.sources[0].excerpt, 'Verified report requirement.');
+    assert.equal(building.type, 'workspace');
+    assert.equal(reading.type, 'reading');
+    assert.equal(reading.text, first.brief[0].text);
+    assert.equal(reading.sources[0].url, first.sources[0].url);
+    gate.resolve();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      received += value;
+    }
+    const final = JSON.parse(received.trim().split('\n').at(-1));
+    assert.equal(final.type, 'result');
+    assert.equal(final.status, 200);
+    assert.deepEqual(final.data.components, first.components);
+    assert.deepEqual(final.data.brief, first.brief);
+    assert.equal(final.data.sources.length, 1);
+    assert.equal(preview.sources.length, 2);
+    assert.deepEqual(final.data.previewSources, preview.sources);
+  } finally {
+    gate.resolve();
+    responseGate = undefined;
+  }
   const ids = first.sources.map(source => source.id).join(',');
   assert.equal((await fetch(`${base}/api/workspace-sources?ids=${ids}&course=1`)).status, 200);
+  revokeExtra = true;
+  const updated = (await (await post({}, 'application/x-ndjson')).text()).trim().split('\n').map(line => JSON.parse(line)).at(-1);
+  assert.equal(updated.status, 200);
+  assert.deepEqual(updated.data.previewSources.map(source => source.excerpt), ['Verified report requirement.']);
   revoke = true;
   const revoked = await post({ components, scope: first.scope });
   assert.equal(revoked.status, 409);

@@ -1,7 +1,7 @@
 import { createWidgets } from './widgets.js';
-import { renderAnswerView } from './answer-renderer.js';
+import { appendReading, renderAnswerView } from './answer-renderer.js';
 import { startLoading } from './loading.js';
-import { externalLink, renderAssignmentWorkspace } from './assignment-workspace.js';
+import { externalLink, renderAssignmentWorkspace, renderSourcePreview } from './assignment-workspace.js';
 import { createWorkspace } from './workspace.js';
 import { validComponents, componentSourceIds } from './component-contract.js';
 import { createWorkspaceStore, exportWorkspaceDraft } from './workspace-storage.js';
@@ -136,8 +136,25 @@ async function api(path, signal) {
   return data;
 }
 
-async function aiAction(action, body = {}, signal) {
-  const response = await fetch(`/api/llm/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+async function aiAction(action, body = {}, signal, onProgress) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (onProgress) headers.Accept = 'application/x-ndjson';
+  const response = await fetch(`/api/llm/${action}`, { method: 'POST', headers, body: JSON.stringify(body), signal });
+  if (response.headers.get('content-type') === 'application/x-ndjson') {
+    let pending = '', result;
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+      const lines = (pending + chunk).split('\n');
+      pending = lines.pop();
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.type === 'result') result = event;
+        else onProgress?.(event);
+      }
+    }
+    if (!result) throw new Error('The response ended before the answer was ready. Please retry.');
+    if (result.status >= 400) throw new Error(result.data.error || 'AI request failed.');
+    return result.data;
+  }
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'AI request failed.');
   return data;
@@ -176,10 +193,66 @@ function setBusy(busy, label = 'Searching…') {
   updateComposer();
 }
 
+function clearLiveAnswer() {
+  $('live-answer').hidden = true;
+  $('live-answer-text').replaceChildren();
+  $('live-answer-status').hidden = false;
+  $('live-answer-heading').textContent = 'Answer';
+}
+
+function setWorkspacePhase(phase = '', handoff = 'workspace') {
+  const stage = $('workspace-stage'), placeholder = $('workspace-placeholder');
+  if (phase) stage.dataset.phase = phase;
+  else delete stage.dataset.phase;
+  if (phase === 'mounting' || phase === 'ready') stage.dataset.handoff = handoff;
+  else delete stage.dataset.handoff;
+  placeholder.hidden = !phase || handoff === 'answer';
+  placeholder.setAttribute('aria-hidden', String(phase === 'ready'));
+  $('canvas-workspace').inert = phase === 'mounting';
+  $('live-answer').inert = phase === 'ready' && handoff === 'answer';
+  if (phase) $('live-answer-status').hidden = true;
+}
+
+function revealWorkspace(current, handoff) {
+  const workspace = $('canvas-workspace');
+  const reveal = () => {
+    if (aiRequest !== current || current.signal.aborted) return;
+    setWorkspacePhase('ready', handoff);
+    $('canvas-title').focus({ preventScroll: true });
+  };
+  const margin = parseFloat(getComputedStyle(workspace).scrollMarginTop);
+  const root = document.scrollingElement;
+  const destination = Math.min(root.scrollHeight - root.clientHeight,
+    Math.max(0, scrollY + workspace.getBoundingClientRect().top - margin));
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || Math.abs(scrollY - destination) < 1) {
+    scrollTo({ top: destination, behavior: 'instant' });
+    reveal();
+    return;
+  }
+  const listeners = new AbortController();
+  const finish = () => {
+    clearTimeout(timer);
+    listeners.abort();
+    if (current.signal.aborted) {
+      scrollTo({ top: scrollY, behavior: 'instant' });
+      return;
+    }
+    reveal();
+  };
+  // Give browsers without scrollend a bounded fallback.
+  const timer = setTimeout(finish, 1200);
+  document.addEventListener('scrollend', finish, { once: true, signal: listeners.signal });
+  current.signal.addEventListener('abort', finish, { once: true, signal: listeners.signal });
+  scrollTo({ top: destination, behavior: 'smooth' });
+}
+
 function clearAnswer() {
   aiRequest?.abort();
   request?.abort();
   aiRequest = request = undefined;
+  clearLiveAnswer();
+  setWorkspacePhase();
+  renderSourcePreview($('source-preview'), []);
   setBusy(false);
   $('ai-answer').hidden = true;
   $('answer-text').textContent = '';
@@ -195,9 +268,13 @@ async function askAI() {
   selectNavigation('search-nav');
   clearAnswer();
   const current = aiRequest = new AbortController();
-  setBusy(true, 'Thinking…');
+  setBusy(true, 'Looking up coursework…');
   $('results').hidden = true;
+  $('live-answer').hidden = false;
+  showResultsMode();
   notice();
+  const streamed = [];
+  let keepBrief = false, workspaceHandoff = false;
   try {
     const previousCanvas = await canvas.snapshot();
     if (aiRequest !== current) return;
@@ -206,7 +283,15 @@ async function askAI() {
       ...(assignmentContext?.course === $('course').value ? { assignment: assignmentContext.id } : {}),
       context: taskContext || null, canvas: componentPrevious ? null : previousCanvas,
       components: componentPrevious ? previousCanvas : null, scope: storedScope,
-      model: $('model').value, consent: true }, current.signal);
+      model: $('model').value, consent: true }, current.signal, ({ type, scope, sources, text }) => {
+      if (aiRequest !== current || scope !== storedScope) return;
+      if (type === 'sources') renderSourcePreview($('source-preview'), sources, demo);
+      if (type === 'workspace') setWorkspacePhase('loading');
+      if (type === 'reading') {
+        streamed.push(text);
+        appendReading($('live-answer-text'), text, sources);
+      }
+    });
     if (aiRequest !== current) return;
     showResultsMode();
     if (data.workspace) {
@@ -216,7 +301,7 @@ async function askAI() {
       if (data.workspace.kind === 'task') taskContext.summary = JSON.stringify({
         question: data.workspace.question,
         sections: data.workspace.sections.map(({ title, purpose }) => ({ title, purpose })),
-        answer: data.answer || '', view: data.view || null,
+        answer: [data.brief?.map(block => block.text).join('\n\n'), data.answer].filter(Boolean).join('\n\n'), view: data.view || null,
       }).slice(0, 12_000);
       if (data.workspace.question || data.answerWarning) {
         $('canvas-workspace').hidden = true;
@@ -237,13 +322,32 @@ async function askAI() {
         nextRecord = draftRecord || { id: crypto.randomUUID(), scope: storedScope, revision: 0 };
       }
       const previous = latestCanvas || previousCanvas;
-      canvas.render(program, data.sources, previous?.state || {}, previous?.program);
+      const interactive = !!data.canvas || Array.isArray(data.brief) || program.sections.some(section => section.type !== 'reading');
+      const handoff = interactive ? 'workspace' : 'answer';
+      canvas.render(program, data.sources, previous?.state || {}, previous?.program, ready => {
+        if (aiRequest !== current) return;
+        if (ready) revealWorkspace(current, handoff);
+        else setWorkspacePhase();
+      });
+      setWorkspacePhase('mounting', handoff);
+      workspaceHandoff = true;
+      keepBrief = !interactive;
+      renderSourcePreview($('source-preview'), data.scope === storedScope ? data.previewSources ?? [] : [], demo);
       canvasSources = data.sources; draftRecord = nextRecord;
       if (draftRecord) {
         draftRecord.context = { goal: taskContext.goal, sourceIds: [...new Set([...taskContext.sourceIds, ...componentSourceIds(program)])] };
         draftRecord.course = $('course').value;
       }
-      showCanvas(program);
+      if (data.scope === storedScope && data.brief?.length) {
+        if (data.brief.length !== streamed.length || data.brief.some((block, index) => block.text !== streamed[index])) {
+          $('live-answer-text').replaceChildren();
+          for (const { text } of data.brief) appendReading($('live-answer-text'), text, data.sources);
+        }
+        $('live-answer-heading').textContent = 'Brief';
+        $('live-answer-status').hidden = true;
+        keepBrief = true;
+      }
+      showCanvas(program, false);
       return;
     }
     $('answer-text').textContent = data.answer;
@@ -269,6 +373,11 @@ async function askAI() {
   } catch (error) { if (error.name !== 'AbortError' && aiRequest === current) notice(error.message); }
   finally {
     if (aiRequest === current) {
+      if (!keepBrief) clearLiveAnswer();
+      if (!workspaceHandoff) {
+        setWorkspacePhase();
+        renderSourcePreview($('source-preview'), []);
+      }
       setBusy(false);
     }
   }
@@ -295,7 +404,7 @@ function showResultsMode(active = true) {
   else workspace.prepend(home);
 }
 
-function showCanvas(program) {
+function showCanvas(program, focus = true) {
   const target = $('canvas-workspace');
   const readingOnly = program.sections?.every(section => section.type === 'reading');
   target.dataset.view = readingOnly ? 'answer' : program.sections ? 'workspace' : 'tool';
@@ -306,7 +415,7 @@ function showCanvas(program) {
   $('canvas-sources').disabled = false;
   $('canvas-sources').setAttribute('aria-expanded', 'false');
   showResultsMode();
-  $('canvas-title').focus();
+  if (focus) $('canvas-title').focus();
 }
 
 function courseOptions(courses) {

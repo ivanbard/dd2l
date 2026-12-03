@@ -47,14 +47,26 @@
       <p id="widget-status" class="widget-status" role="status"></p>
     </section>
     <div class="work-area">
-    <section id="canvas-workspace" class="canvas-workspace" aria-labelledby="canvas-title" hidden>
-      <header class="canvas-heading"><h2 id="canvas-title" tabindex="-1">Your workspace</h2><div class="canvas-actions">
-        <button id="canvas-sources" type="button" aria-expanded="false" aria-controls="assignment-workspace"><img src="/assets/courses.svg" width="16" height="16" alt="">Sources</button>
-        <button id="canvas-restart" type="button" aria-label="Restart progress" title="Restart progress"><img src="/assets/rotate-ccw.svg" width="16" height="16" alt="">Reset</button>
-      </div></header>
-      <div id="canvas-host" hidden></div>
-      <aside id="canvas-source" class="canvas-source" aria-label="Verified coursework source" hidden></aside>
+    <section id="source-preview" class="results assignment-workspace" aria-labelledby="source-preview-heading" hidden>
+      <h2 id="source-preview-heading">Cached coursework</h2>
+      <div class="assignment-grid"></div>
     </section>
+    <div id="workspace-stage" class="workspace-stage">
+      <section id="live-answer" class="widget widget-placeholder live-answer" aria-labelledby="live-answer-heading" hidden>
+        <h2 id="live-answer-heading">Answer</h2>
+        <div id="live-answer-text" aria-live="polite" aria-relevant="additions"></div>
+        <p id="live-answer-status" class="retrieval-note" role="status">Preparing your response…</p>
+      </section>
+      <div id="workspace-placeholder" class="widget widget-placeholder workspace-placeholder" role="status" hidden>Building your workspace…</div>
+      <section id="canvas-workspace" class="canvas-workspace" aria-labelledby="canvas-title" hidden>
+        <header class="canvas-heading"><h2 id="canvas-title" tabindex="-1">Your workspace</h2><div class="canvas-actions">
+          <button id="canvas-sources" type="button" aria-expanded="false" aria-controls="assignment-workspace"><img src="/assets/courses.svg" width="16" height="16" alt="">Sources</button>
+          <button id="canvas-restart" type="button" aria-label="Restart progress" title="Restart progress"><img src="/assets/rotate-ccw.svg" width="16" height="16" alt="">Reset</button>
+        </div></header>
+        <div id="canvas-host" hidden></div>
+        <aside id="canvas-source" class="canvas-source" aria-label="Verified coursework source" hidden></aside>
+      </section>
+    </div>
     <section id="ai-answer" class="results" aria-label="AI answer" hidden>
       <h2 id="ai-answer-title" tabindex="-1">Your answer</h2><p id="answer-text"></p>
       <div id="answer-view" class="answer-view" hidden></div>
