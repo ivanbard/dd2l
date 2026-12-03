@@ -2,8 +2,8 @@
 
 i am not the biggest fan of D2L Brightspace, and sometimes wish i could get what im looking for without digging through 14 menus that differ from course to course. to solve that i made dd2l, a dynamic companion app to D2L Brightspace that does what you need, and adapts to your needs with time.
 
-dd2l is a local student companion for Queen's onQ. Sync your courses, search
-your materials, and ask questions with sources.
+dd2l is a local student companion for Brightspace, including Queen's onQ. Sync
+your courses, search your materials, and ask questions with sources.
 
 Use **Weekly brief** on Home to preview and copy deadlines, requirements and
 recent announcements into your personal agent. Agents on the same Windows
@@ -12,7 +12,7 @@ computer can read that brief through the CLI or a local MCP tool. See the
 
 ## How it works
 
-- sign in to onQ through Chrome, including your school's MFA
+- sign in to your school's Brightspace site through Chrome, including MFA
 - collect course materials, assignments, grades, announcements and syllabus text
 - search the local cache, browse sources, and customize your home screen widgets
 - connect ChatGPT to compose adaptive workspaces around your goals
@@ -61,7 +61,8 @@ and stale records remain explicit. Cached submissions do not confirm current
 submission status, and generated guidance should be checked against its sources.
 
 The connector is read-only. It does not submit work or change grades, posts,
-quiz attempts or completion states. Coverage depends on what onQ makes accessible.
+quiz attempts or completion states. Coverage depends on what your Brightspace
+site makes accessible.
 Live research uses approved API and document readers; it cannot click through
 arbitrary pages or sign into private external course tools.
 
@@ -84,8 +85,8 @@ an npm CLI; the commands below work once the package is published to npm:
 npx @ivanbard/dd2l setup
 ```
 
-Setup explains local storage, asks before connecting onQ, opens Chrome for school
-sign-in and MFA, then opens the app and starts collecting coursework. Keep that
+Setup explains local storage and lets you search for your school. It opens Chrome
+for sign-in and MFA, then opens the app and starts collecting coursework. Keep that
 one terminal open; Ctrl+C stops both the app and sync. The initial view may be
 empty while collection runs. Collection advances through up to five courses per
 pass every 15 minutes, so the first pass is not a complete download.

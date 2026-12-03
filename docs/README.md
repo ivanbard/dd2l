@@ -1,21 +1,21 @@
 # dd2l guide
 
-A direct, read-only Brightspace connector for a customizable, promptable student companion. The first target is one Queen's onQ account on Windows.
+A direct, read-only Brightspace connector for a customizable, promptable student companion. It connects to one school account at a time on Windows.
 
 The connector signs in using your installed Google Chrome browser, reuses a protected school session, inventories course data, and can refresh a selected course or rotate through all accessible courses. It talks directly to Brightspace. Personal agent access is optional and uses the local cache.
 
 ## Run
 
-Setup lists Queen's onQ and lets you enter another school's HTTPS Brightspace
-URL. The `https://` prefix is optional and added automatically. Pasted course URLs are reduced to their site origin; credentials embedded
-in a URL are rejected. The selected site is saved after successful sign-in and
-reused by subsequent connector commands and cached source links. Existing
-Queen's installations keep working without setup changes. Other schools remain
-unverified; use the issue link shown during setup to request official support.
+Search for your school in setup, or choose **My school isn't listed** to enter
+its HTTPS Brightspace URL. Setup adds the `https://` prefix when omitted, reduces
+pasted course URLs to their site origin, and rejects URLs with embedded
+credentials. The selected site is saved after successful sign-in and
+reused by subsequent connector commands and cached source links. Use the issue
+link shown during custom setup to request another school option.
 Stop the worker and run `logout` before switching accounts or schools.
 
 The guided source-checkout path is `npm ci`, then `npm run setup`. Setup asks
-before connecting onQ, completes school sign-in, opens the UI, and runs sync in
+you to select your school, completes sign-in, opens the UI, and runs sync in
 the same terminal, where Ctrl+C stops both. Use `npm start -- start` on later launches
 to open the UI and sync in the background. You can close the terminal and later run
 `npm start -- stop` to shut down the worker. Use `npm start -- start --foreground`

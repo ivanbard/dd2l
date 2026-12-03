@@ -13,13 +13,23 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify, stripVTControlCharacters } from 'node:util';
 import { runApp } from '../src/app-runner.mjs';
 import { Session } from '../src/session.mjs';
-import { SCHOOL } from '../src/client.mjs';
+import { SCHOOL, schoolOrigin } from '../src/client.mjs';
+import { schoolOptions } from '../src/schools.mjs';
+
+test('school presets use unique HTTPS Brightspace origins', () => {
+  const origins = schoolOptions.map(({ value }) => value);
+  const names = schoolOptions.map(({ label }) => label);
+  assert.equal(origins[0], SCHOOL);
+  assert.equal(new Set(origins).size, origins.length);
+  assert.equal(new Set(names).size, names.length);
+  for (const origin of origins) assert.equal(schoolOrigin(origin), origin);
+});
 
 test('school selection and custom URL entry can be cancelled without creating school data',
   { skip: process.platform !== 'win32', timeout: 10_000 }, async t => {
     const directory = await mkdtemp(join(tmpdir(), 'dd2l-school-menu-'));
     t.after(() => rm(directory, { recursive: true, force: true }));
-    for (const keys of ['\u001b[B\r', '\u0003']) {
+    for (const keys of ["isn't listed\r", '\u0003']) {
       const child = spawn(process.execPath, ['--input-type=module', '-e', `
         process.stdin.isTTY = true;
         process.stdin.setRawMode = () => {};
@@ -46,6 +56,36 @@ test('school selection and custom URL entry can be cancelled without creating sc
       if (keys !== '\u0003') assert.match(output, /Your school's Brightspace URL/);
       await assert.rejects(access(join(directory, 'dd2l')), { code: 'ENOENT' });
     }
+  });
+
+test('searching for a listed school starts sign-in on its Brightspace tenant',
+  { skip: process.platform !== 'win32', timeout: 10_000 }, async t => {
+    const directory = await mkdtemp(join(tmpdir(), 'dd2l-school-search-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `
+      process.stdin.isTTY = true;
+      process.stdin.setRawMode = () => {};
+      process.stdout.isTTY = true;
+      globalThis.fetch = async url => {
+        console.log('API version check: ' + url);
+        return new Response(null, { status: 404 });
+      };
+      await import(${JSON.stringify(new URL('../src/cli.mjs', import.meta.url).href)});
+    `, 'setup'], { env: { ...process.env, LOCALAPPDATA: directory }, stdio: ['pipe', 'pipe', 'pipe'] });
+    t.after(() => { if (child.exitCode === null) child.kill(); });
+    let output = '';
+    let sent = false;
+    child.stdout.on('data', chunk => {
+      output += chunk;
+      if (!sent && stripVTControlCharacters(output).includes('Type: to search')) {
+        sent = true;
+        child.stdin.end('Toronto Metropolitan\r');
+      }
+    });
+    const [code] = await once(child, 'close');
+    assert.equal(code, 1, output);
+    assert.match(output, /Toronto Metropolitan University/);
+    assert.match(output, /API version check: https:\/\/courses\.torontomu\.ca\/d2l\/api\/versions\//);
   });
 
 test('combined app opens a loopback UI, syncs all courses and shuts down cleanly', async () => {
