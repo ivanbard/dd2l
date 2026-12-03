@@ -11,6 +11,7 @@ const categories = new Set(['content', 'overview', 'syllabus_source', 'assignmen
 const deadlineCategories = new Set(['assignments', 'quizzes', 'quiz_details', 'calendar', 'calendar_occurrences']);
 // Assignment details can hide entries that are still present in the assignment list.
 const homeCategories = ['enrollments', 'announcements', 'assignment_detail', ...deadlineCategories];
+const briefCoverageCategories = ['enrollments', 'assignments', 'quizzes', 'calendar', 'announcements'];
 const textFields = new Set(['Title', 'Name', 'Subject', 'Text', 'Html', 'text', 'Description', 'Instructions',
   'Body', 'Content', 'StartDate', 'EndDate', 'DueDate', 'StartDateTime', 'EndDateTime',
   'DisplayedGrade', 'PointsNumerator', 'PointsDenominator', 'WeightedNumerator', 'WeightedDenominator',
@@ -27,17 +28,19 @@ export function readInventory(path, view, course = '') {
       return row ? JSON.parse(row.value) : null;
     };
     const state = meta('state');
-    const selected = view === 'courses' ? ['enrollments'] : view === 'home' ? homeCategories : [];
+    const brief = view === 'weekly-brief';
+    const selected = view === 'courses' ? ['enrollments'] : view === 'home' || brief ? homeCategories : [];
+    const courses = Array.isArray(course) ? course : course ? [course] : [];
     const filters = [];
     if (selected.length) filters.push(`category IN (${selected.map(() => '?').join(',')})`);
-    if (course) filters.push("(course = ? OR category = 'enrollments')");
+    if (courses.length) filters.push(`(course IN (${courses.map(() => '?').join(',')}) OR category = 'enrollments')`);
     const filter = filters.length ? ` WHERE ${filters.join(' AND ')}` : '';
     // The UI projects extracted text and metadata, so keep retained file bytes in SQLite.
     const rows = db.prepare(`SELECT key,course,category,json_remove(data, '$.base64') AS data,last_success,checked_at,outcome
-      FROM resources${filter}`).all(...selected, ...(course ? [course] : []))
+      FROM resources${filter}`).all(...selected, ...courses)
       .map(row => ({ ...row, data: JSON.parse(row.data) }));
     const account = meta('account');
-    return { ...projectInventory(rows, state, meta('school_origin') ?? SCHOOL), scope: account ? createHash('sha256').update(account).digest('hex') : null };
+    return { ...projectInventory(rows, state, meta('school_origin') ?? SCHOOL, { brief }), scope: account ? createHash('sha256').update(account).digest('hex') : null };
   } catch (error) {
     if (error.code === 'ERR_SQLITE_ERROR' && /unable to open database/.test(error.message)) {
       return { courses: [], sources: [], state: null };
@@ -46,7 +49,7 @@ export function readInventory(path, view, course = '') {
   } finally { db?.close(); }
 }
 
-export function projectInventory(rows, state, origin = SCHOOL) {
+export function projectInventory(rows, state, origin = SCHOOL, { brief = false } = {}) {
   origin = schoolOrigin(origin);
   const enrollment = rows.find(row => row.category === 'enrollments' && !['denied', 'not_configured'].includes(row.outcome));
   const courses = (enrollment?.data ?? []).filter(item => item.Access?.CanAccess === true && item.OrgUnit?.Id)
@@ -57,9 +60,13 @@ export function projectInventory(rows, state, origin = SCHOOL) {
   const assignmentParents = new Set(assignments.map(item => `${item.course}:${item.id}`));
   const restrictedQuizzes = rows.filter(row => row.category === 'quiz_details' &&
     (['denied', 'not_configured'].includes(row.outcome) || row.data?.IsHidden || row.data?.IsLocked || row.data?.IsPublished === false));
+  const restrictedQuizIds = brief ? new Set(restrictedQuizzes.map(row => `${row.course}:${row.key.split('/').at(-1)}`)) : null;
+  const now = Date.now();
   const sources = [];
   for (const row of rows) {
     if (!categories.has(row.category) || !allowed.has(String(row.course)) || ['denied', 'not_configured'].includes(row.outcome)) continue;
+    if (brief && row.category === 'assignments') continue;
+    const schedule = brief && ['calendar', 'calendar_occurrences'].includes(row.category);
     const assignment = row.key?.match(/\/dropbox\/folders\/(\d+)(?:\/|$)/)?.[1] ||
       (row.category === 'rubrics' ? row.key?.match(/[?&]objectId=(\d+)(?:&|$)/)?.[1] : null);
     if (assignment && !assignmentParents.has(`${row.course}:${assignment}`)) continue;
@@ -68,14 +75,16 @@ export function projectInventory(rows, state, origin = SCHOOL) {
       if (!value || typeof value !== 'object' || depth > 15) return;
       if (Array.isArray(value)) {
         for (const [index, item] of value.entries()) {
-          const id = item?.TopicId ?? item?.Id ?? item?.NewsId ?? item?.GradeObjectIdentifier;
+          const id = item?.TopicId ?? item?.Id ?? item?.NewsId ?? item?.GradeObjectIdentifier ?? (brief ? item?.QuizId : undefined);
           visit(item, parentTitle, depth + 1, `${path}/${/^\d+$/.test(String(id)) ? `id${id}` : index}`);
         }
         return;
       }
       if (value.IsHidden || value.IsLocked || value.IsDeleted || value.IsPublished === false ||
-        Date.parse(value.StartDateTime) > Date.now() || Date.parse(value.EndDateTime) < Date.now() ||
-        (row.category === 'announcements' && (Date.parse(value.StartDate) > Date.now() || Date.parse(value.EndDate) < Date.now()))) return;
+        (!schedule && (Date.parse(value.StartDateTime) > now || Date.parse(value.EndDateTime) < now)) ||
+        (row.category === 'announcements' && (Date.parse(value.StartDate) > now || Date.parse(value.EndDate) < now))) return;
+      const quizId = brief && (row.category === 'quizzes' ? value.QuizId : row.category === 'quiz_details' ? row.key.split('/').at(-1) : null);
+      if (quizId && restrictedQuizIds.has(`${row.course}:${quizId}`)) return;
       const title = String(value.Title || value.Name || value.Subject || value.title || parentTitle || row.category.replaceAll('_', ' '));
       const parts = [];
       const collect = (item, field, level = 0) => {
@@ -96,14 +105,19 @@ export function projectInventory(rows, state, origin = SCHOOL) {
         lastSuccess: row.last_success, checkedAt: row.checked_at, stale: row.outcome !== 'available',
         dueDate: deadlineCategories.has(row.category) && Number.isFinite(Date.parse(value.DueDate)) ? value.DueDate : null,
         publishedAt: row.category === 'announcements' ? value.PublishedDate || value.StartDate || null : null,
-        url });
+        url, ...(quizId ? { quizId: String(quizId) } : {}) });
       for (const [key, child] of Object.entries(value)) {
         if (!textFields.has(key) && child && typeof child === 'object') visit(child, title, depth + 1, `${path}/${key}`);
       }
     };
     visit(row.data);
   }
-  return { courses, sources, assignments, state, origin };
+  const inventory = { courses, sources, assignments, state, origin };
+  if (brief) inventory.coverage = rows.filter(row => briefCoverageCategories.includes(row.category)).map(row => ({
+    category: row.category, course: row.course == null ? null : String(row.course),
+    outcome: row.outcome, lastSuccess: row.last_success, checkedAt: row.checked_at,
+  }));
+  return inventory;
 }
 
 export function homeInventory(inventory, now = Date.now()) {

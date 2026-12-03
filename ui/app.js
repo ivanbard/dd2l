@@ -546,6 +546,57 @@ function openPanel(title) {
   if (!$('panel').open) $('panel').showModal();
 }
 
+async function showWeeklyBrief() {
+  openPanel('Weekly brief');
+  const body = $('panel-body');
+  const status = element('p', 'Loading cached courses…');
+  status.setAttribute('role', 'status');
+  body.append(status);
+  const active = () => $('panel').open && body.contains(status);
+  try {
+    const { courses, scope } = await api('/api/courses');
+    if (!active()) return;
+    if (!courses.length) { status.textContent = 'Sync coursework in dd2l to build a weekly brief.'; return; }
+    const choices = element('fieldset', undefined, 'brief-courses');
+    choices.append(element('legend', 'Courses to include'));
+    for (const course of courses) {
+      const label = element('label');
+      const input = element('input');
+      input.type = 'checkbox'; input.value = course.id; input.checked = course.active;
+      label.append(input, course.name); choices.append(label);
+    }
+    const preview = element('textarea', undefined, 'brief-preview');
+    preview.readOnly = true; preview.rows = 9; preview.hidden = true;
+    preview.setAttribute('aria-label', 'Weekly brief preview');
+    const copy = element('button', 'Copy weekly brief', 'connect');
+    copy.type = 'button'; copy.disabled = true;
+    body.prepend(element('p', 'Preview the coursework you’ll share when you paste this brief into your agent.'), choices);
+    body.append(preview, copy);
+    let pending;
+    async function refresh() {
+      pending?.abort();
+      const params = new URLSearchParams({ scope: scope || '' });
+      for (const input of choices.querySelectorAll('input:checked')) params.append('course', input.value);
+      preview.hidden = true; preview.value = ''; copy.disabled = true;
+      if (!params.has('course')) { status.textContent = 'Select at least one course.'; return; }
+      const controller = pending = new AbortController();
+      status.textContent = 'Building the brief from local coursework…';
+      try {
+        const { markdown } = await api(`/api/weekly-brief?${params}`, controller.signal);
+        if (controller.signal.aborted || !active()) return;
+        preview.value = markdown; preview.hidden = false; copy.disabled = false;
+        status.textContent = '';
+      } catch (error) { if (!controller.signal.aborted && active()) status.textContent = error.message; }
+    }
+    choices.addEventListener('change', refresh);
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(preview.value); status.textContent = 'Weekly brief copied.'; }
+      catch { preview.focus(); preview.select(); status.textContent = 'Clipboard unavailable. Copy the selected brief manually.'; }
+    });
+    await refresh();
+  } catch (error) { if (active()) status.textContent = error.message; }
+}
+
 async function showCourses() {
   openPanel('Courses');
   const finish = startLoading($('panel-loading'), 'Loading cached courses');
@@ -731,6 +782,7 @@ $('canvas-restart').addEventListener('click', async () => {
 $('search-nav').addEventListener('click', () => $('prompt').focus());
 $('courses-nav').addEventListener('click', showCourses);
 $('settings-nav').addEventListener('click', () => showSettings());
+$('weekly-brief').addEventListener('click', showWeeklyBrief);
 $('refresh-widgets').addEventListener('click', refreshWidgets);
 $('close-panel').addEventListener('click', () => $('panel').close());
 $('panel').addEventListener('click', event => { if (event.target === $('panel')) {

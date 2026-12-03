@@ -14,6 +14,7 @@ import { createResearch } from './research.mjs';
 import { createHash } from 'node:crypto';
 import { validComponents, validComponentContext } from '../ui/component-contract.js';
 import { componentDocument } from './component-frame.mjs';
+import { weeklyBrief, WeeklyBriefError, weeklyCourseIds, weeklyMarkdown } from './weekly-brief.mjs';
 
 const root = fileURLToPath(new URL('../ui/', import.meta.url));
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
@@ -199,6 +200,21 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
         return;
       }
       if (req.method !== 'GET') { send(405, { error: 'This route is read-only.' }); return; }
+      if (url.pathname === '/api/weekly-brief') {
+        try {
+          const ids = weeklyCourseIds(url.searchParams.getAll('course'));
+          const now = Date.now();
+          const inventory = demo ? demoInventory({ brief: true, now }) : readInventory(inventoryPath, 'weekly-brief', ids);
+          if (url.searchParams.has('scope') && (url.searchParams.get('scope') || null) !== workspaceScope(inventory)) {
+            send(409, { error: 'The school account changed. Close and reopen the weekly brief.' }); return;
+          }
+          send(200, { markdown: weeklyMarkdown(weeklyBrief(inventory, ids, now)) });
+        } catch (error) {
+          if (!(error instanceof WeeklyBriefError)) throw error;
+          send(400, { error: error.message });
+        }
+        return;
+      }
       if (url.pathname.startsWith('/api/')) {
         if (!['/api/status', '/api/courses', '/api/search', '/api/home', '/api/home/shortcuts', '/api/source', '/api/workspace-sources'].includes(url.pathname)) { send(404, { error: 'Not found.' }); return; }
         const query = url.searchParams.get('q') || '';
@@ -207,7 +223,7 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
         if (assignment && (!/^\d+$/.test(assignment) || !course)) { send(400, { error: 'Invalid assignment context.' }); return; }
         if (query.length > 500 || (course && !/^\d+$/.test(course))) { send(400, { error: 'Use a query of at most 500 characters and a valid course.' }); return; }
         const view = url.pathname === '/api/courses' ? 'courses' : url.pathname === '/api/home' ? 'home' : undefined;
-        const inventory = demo ? demoInventory() : readInventory(inventoryPath, view);
+        const inventory = demo ? demoInventory({ now: Date.now() }) : readInventory(inventoryPath, view);
         if (course && !inventory.courses.some(item => item.id === course)) { send(404, { error: 'Course is not available in this inventory.' }); return; }
         if (url.pathname === '/api/workspace-sources') {
           const ids = (url.searchParams.get('ids') || '').split(',');

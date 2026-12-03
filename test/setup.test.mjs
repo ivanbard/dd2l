@@ -3,14 +3,17 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
-import { execFileSync, spawnSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawnSync, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm, access } from 'node:fs/promises';
+import { mkdtemp, rm, access, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { stripVTControlCharacters } from 'node:util';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify, stripVTControlCharacters } from 'node:util';
 import { runApp } from '../src/app-runner.mjs';
+import { Session } from '../src/session.mjs';
+import { SCHOOL } from '../src/client.mjs';
 
 test('school selection and custom URL entry can be cancelled without creating school data',
   { skip: process.platform !== 'win32', timeout: 10_000 }, async t => {
@@ -135,10 +138,75 @@ test('npm binary exposes setup and rejects unattended setup', () => {
   const bin = fileURLToPath(new URL('../bin/dd2l.mjs', import.meta.url));
   const help = execFileSync(process.execPath, [bin, '--help'], { encoding: 'utf8' });
   assert.match(help, /dd2l setup/);
-  assert.match(help, /dd2l start/);
+  assert.match(help, /dd2l start --foreground/);
+  assert.match(help, /dd2l stop/);
   assert.match(help, /npx @ivanbard\/dd2l/);
   const result = spawnSync(process.execPath, [bin, 'setup'], { encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.match(result.stderr, process.platform === 'win32' ? /interactive terminal/ : /requires Windows/);
   assert.equal(manifest.scripts.postinstall, undefined);
 });
+
+test('the Windows CLI detaches after startup, syncs, and releases its lock on stop',
+  { skip: process.platform !== 'win32', timeout: 20_000 }, async t => {
+    const localAppData = await mkdtemp(join(tmpdir(), 'dd2l-background-'));
+    const directory = join(localAppData, 'dd2l');
+    const preload = join(localAppData, 'preload.mjs');
+    const bin = fileURLToPath(new URL('../bin/dd2l.mjs', import.meta.url));
+    const cli = promisify(execFile);
+    const run = (...args) => cli(process.execPath, [bin, ...args], { timeout: 7000,
+      env: { ...process.env, LOCALAPPDATA: localAppData, NODE_OPTIONS: `--import="${pathToFileURL(preload).href}"` },
+    }).then(({ stdout }) => stdout);
+    t.after(async () => {
+      try { await run('stop'); }
+      finally { await rm(localAppData, { recursive: true, force: true }); }
+    });
+    await writeFile(preload, `
+      import cp from 'node:child_process';
+      import { Server } from 'node:http';
+      import { syncBuiltinESMExports } from 'node:module';
+      const exec = cp.execFile;
+      cp.execFile = (file, args, options, done) => {
+        if (file === 'powershell.exe' && args.at(-1)?.startsWith('Start-Process ')) {
+          queueMicrotask(() => done(null));
+          return;
+        }
+        return exec(file, args, options, done);
+      };
+      syncBuiltinESMExports();
+      const listen = Server.prototype.listen;
+      Server.prototype.listen = function(port, ...args) {
+        return listen.call(this, port === 4173 ? 0 : port, ...args);
+      };
+      globalThis.fetch = async url => {
+        const path = new URL(url).pathname;
+        if (path.endsWith('/versions/')) return Response.json(['lp', 'le'].map(ProductCode => ({ ProductCode, LatestVersion: '1.0' })));
+        if (path.endsWith('/whoami')) return Response.json({ Identifier: '7' });
+        if (path.endsWith('/myenrollments/')) return Response.json([]);
+        throw new Error('Unexpected request in test');
+      };
+    `);
+    const lockPath = join(directory, 'worker.lock');
+    await assert.rejects(run('start'), /needs_login/);
+    await assert.rejects(access(lockPath), { code: 'ENOENT' });
+    await new Session(directory).save({ origin: SCHOOL, csrf: 'fake', cookies: [],
+      identity: { Identifier: '7' }, token: 'fake', expiresAt: Date.now() + 60 * 60_000 });
+    const output = await run('start');
+    const url = output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+    assert.ok(url, output);
+    assert.equal((await fetch(`${url}/api/status`)).status, 200);
+    await assert.rejects(run('start'), /Another dd2l command/);
+    const summaryPath = join(directory, 'summary.json');
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      try { await access(summaryPath); break; }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      await delay(50);
+    }
+    assert.equal(JSON.parse(await readFile(summaryPath, 'utf8')).state, 'ready');
+    assert.match(await run('stop'), /dd2l stopped/);
+    await assert.rejects(access(lockPath), { code: 'ENOENT' });
+    assert.match(await run('stop'), /No background dd2l worker/);
+    await assert.rejects(fetch(`${url}/api/status`, { signal: AbortSignal.timeout(1000) }));
+    assert.equal(JSON.parse(await readFile(summaryPath, 'utf8')).state, 'ready');
+  });

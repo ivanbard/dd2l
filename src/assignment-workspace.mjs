@@ -102,6 +102,7 @@ export function projectAssignments(rows, courses, origin) {
         dueDate: date(data.DueDate), startDate: date(data.Availability?.StartDate || data.StartDate),
         endDate: date(data.Availability?.EndDate || data.EndDate), submissionStatus, url,
         stale: state(listing) === 'stale' || state(detail) === 'stale', lastSuccess: (readable(detail) ? detail : listing).last_success || null,
+        checkedAt: (readable(detail) ? detail : listing).checked_at || null,
         records });
     }
   }

@@ -5,6 +5,11 @@ i am not the biggest fan of D2L Brightspace, and sometimes wish i could get what
 dd2l is a local student companion for Queen's onQ. Sync your courses, search
 your materials, and ask questions with sources.
 
+Use **Weekly brief** on Home to preview and copy deadlines, requirements and
+recent announcements into your personal agent. Agents on the same Windows
+computer can read that brief through the CLI or a local MCP tool. See the
+[agent setup guide](docs/README.md#use-dd2l-with-a-personal-agent).
+
 ## How it works
 
 - sign in to onQ through Chrome, including your school's MFA
@@ -85,11 +90,14 @@ one terminal open; Ctrl+C stops both the app and sync. The initial view may be
 empty while collection runs. Collection advances through up to five courses per
 pass every 15 minutes, so the first pass is not a complete download.
 
-Next time, run `npx @ivanbard/dd2l start`. If the school session expires, stop the app and
-run `npx @ivanbard/dd2l setup` again. Optional ChatGPT sign-in is in Settings.
+Next time, run `npx @ivanbard/dd2l start` to open the app and sync in the background.
+You can close the terminal after startup. Use `npx @ivanbard/dd2l stop` to shut down
+the app and sync, or `npx @ivanbard/dd2l start --foreground` to keep them in the terminal
+and stop with Ctrl+C. If the school session expires, run setup again. Optional ChatGPT
+sign-in is in Settings.
 
 Alternatively, install globally with `npm install -g @ivanbard/dd2l`, then use `dd2l setup`
-and `dd2l start`. Installation itself does not open browsers or connect accounts;
+and `dd2l start` or `dd2l stop`. Installation itself does not open browsers or connect accounts;
 setup runs explicitly in an interactive terminal.
 
 To run the current source checkout before publication:
@@ -99,7 +107,7 @@ npm ci
 npm run setup
 ```
 
-On later launches use `npm start -- start`. The individual `login`, `audit`,
+On later launches use `npm start -- start` and `npm start -- stop`. The individual `login`, `audit`,
 `sync`, and `npm run ui` commands remain available for manual operation.
 
 Or try fictional data without a school login:
