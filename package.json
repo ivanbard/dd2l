@@ -60,7 +60,7 @@
   },
   "devDependencies": {
     "@mantine/core": "9.8.0",
-    "@mantine/dates": "9.8.0",
+    "@mantine/dates": "9.8.3",
     "@mantine/hooks": "9.8.0",
     "dayjs": "1.11.23",
     "esbuild": "0.28.2",
