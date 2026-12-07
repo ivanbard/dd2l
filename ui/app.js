@@ -1,7 +1,7 @@
 import { createWidgets } from './widgets.js';
-import { renderAnswerView } from './answer-renderer.js';
+import { appendReading, renderAnswerView } from './answer-renderer.js';
 import { startLoading } from './loading.js';
-import { externalLink, renderAssignmentWorkspace } from './assignment-workspace.js';
+import { externalLink, renderAssignmentWorkspace, renderSourcePreview } from './assignment-workspace.js';
 import { createWorkspace } from './workspace.js';
 import { validComponents, componentSourceIds } from './component-contract.js';
 import { createWorkspaceStore, exportWorkspaceDraft } from './workspace-storage.js';
@@ -20,7 +20,8 @@ const refreshWidgets = createWidgets(async (course, title) => {
   $('prompt').value = title;
   search(!title);
 });
-let status;
+let demo = false;
+let courseworkStatus;
 let courses = [];
 let request;
 let aiRequest;
@@ -93,7 +94,7 @@ async function refreshSavedWork() {
         $('course').value = fresh.course; canvasSources = data.sources;
         showAssignment({ kind: 'task', title: fresh.program.title, goal: fresh.context.goal, question: '', context: fresh.context,
           catalogueCount: data.sources.length, total: data.sources.length, sections: [{ title: 'Sources', purpose: 'Accessible coursework for this saved workspace.',
-            sources: data.sources.map(source => ({ ...source, text: source.excerpt })) }] }, status.demo);
+            sources: data.sources.map(source => ({ ...source, text: source.excerpt })) }] }, demo);
         canvas.render(fresh.program, data.sources, fresh.state, fresh.program);
         showCanvas(fresh.program); notice();
       } catch (error) { if (error.name !== 'AbortError') notice(error.message); }
@@ -135,8 +136,25 @@ async function api(path, signal) {
   return data;
 }
 
-async function aiAction(action, body = {}, signal) {
-  const response = await fetch(`/api/llm/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+async function aiAction(action, body = {}, signal, onProgress) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (onProgress) headers.Accept = 'application/x-ndjson';
+  const response = await fetch(`/api/llm/${action}`, { method: 'POST', headers, body: JSON.stringify(body), signal });
+  if (response.headers.get('content-type') === 'application/x-ndjson') {
+    let pending = '', result;
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+      const lines = (pending + chunk).split('\n');
+      pending = lines.pop();
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.type === 'result') result = event;
+        else onProgress?.(event);
+      }
+    }
+    if (!result) throw new Error('The response ended before the answer was ready. Please retry.');
+    if (result.status >= 400) throw new Error(result.data.error || 'AI request failed.');
+    return result.data;
+  }
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'AI request failed.');
   return data;
@@ -175,10 +193,66 @@ function setBusy(busy, label = 'Searching…') {
   updateComposer();
 }
 
+function clearLiveAnswer() {
+  $('live-answer').hidden = true;
+  $('live-answer-text').replaceChildren();
+  $('live-answer-status').hidden = false;
+  $('live-answer-heading').textContent = 'Answer';
+}
+
+function setWorkspacePhase(phase = '', handoff = 'workspace') {
+  const stage = $('workspace-stage'), placeholder = $('workspace-placeholder');
+  if (phase) stage.dataset.phase = phase;
+  else delete stage.dataset.phase;
+  if (phase === 'mounting' || phase === 'ready') stage.dataset.handoff = handoff;
+  else delete stage.dataset.handoff;
+  placeholder.hidden = !phase || handoff === 'answer';
+  placeholder.setAttribute('aria-hidden', String(phase === 'ready'));
+  $('canvas-workspace').inert = phase === 'mounting';
+  $('live-answer').inert = phase === 'ready' && handoff === 'answer';
+  if (phase) $('live-answer-status').hidden = true;
+}
+
+function revealWorkspace(current, handoff) {
+  const workspace = $('canvas-workspace');
+  const reveal = () => {
+    if (aiRequest !== current || current.signal.aborted) return;
+    setWorkspacePhase('ready', handoff);
+    $('canvas-title').focus({ preventScroll: true });
+  };
+  const margin = parseFloat(getComputedStyle(workspace).scrollMarginTop);
+  const root = document.scrollingElement;
+  const destination = Math.min(root.scrollHeight - root.clientHeight,
+    Math.max(0, scrollY + workspace.getBoundingClientRect().top - margin));
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || Math.abs(scrollY - destination) < 1) {
+    scrollTo({ top: destination, behavior: 'instant' });
+    reveal();
+    return;
+  }
+  const listeners = new AbortController();
+  const finish = () => {
+    clearTimeout(timer);
+    listeners.abort();
+    if (current.signal.aborted) {
+      scrollTo({ top: scrollY, behavior: 'instant' });
+      return;
+    }
+    reveal();
+  };
+  // Give browsers without scrollend a bounded fallback.
+  const timer = setTimeout(finish, 1200);
+  document.addEventListener('scrollend', finish, { once: true, signal: listeners.signal });
+  current.signal.addEventListener('abort', finish, { once: true, signal: listeners.signal });
+  scrollTo({ top: destination, behavior: 'smooth' });
+}
+
 function clearAnswer() {
   aiRequest?.abort();
   request?.abort();
   aiRequest = request = undefined;
+  clearLiveAnswer();
+  setWorkspacePhase();
+  renderSourcePreview($('source-preview'), []);
   setBusy(false);
   $('ai-answer').hidden = true;
   $('answer-text').textContent = '';
@@ -194,9 +268,13 @@ async function askAI() {
   selectNavigation('search-nav');
   clearAnswer();
   const current = aiRequest = new AbortController();
-  setBusy(true, 'Thinking…');
+  setBusy(true, 'Looking up coursework…');
   $('results').hidden = true;
+  $('live-answer').hidden = false;
+  showResultsMode();
   notice();
+  const streamed = [];
+  let keepBrief = false, workspaceHandoff = false;
   try {
     const previousCanvas = await canvas.snapshot();
     if (aiRequest !== current) return;
@@ -205,17 +283,25 @@ async function askAI() {
       ...(assignmentContext?.course === $('course').value ? { assignment: assignmentContext.id } : {}),
       context: taskContext || null, canvas: componentPrevious ? null : previousCanvas,
       components: componentPrevious ? previousCanvas : null, scope: storedScope,
-      model: $('model').value, consent: true }, current.signal);
+      model: $('model').value, consent: true }, current.signal, ({ type, scope, sources, text }) => {
+      if (aiRequest !== current || scope !== storedScope) return;
+      if (type === 'sources') renderSourcePreview($('source-preview'), sources, demo);
+      if (type === 'workspace') setWorkspacePhase('loading');
+      if (type === 'reading') {
+        streamed.push(text);
+        appendReading($('live-answer-text'), text, sources);
+      }
+    });
     if (aiRequest !== current) return;
     showResultsMode();
     if (data.workspace) {
-      showAssignment(data.workspace, status?.demo || false);
+      showAssignment(data.workspace, demo);
       const stopped = data.workspace.research?.find(item => item.message);
       if (stopped && !data.workspace.question && !data.components && !data.canvas) notice(stopped.message);
       if (data.workspace.kind === 'task') taskContext.summary = JSON.stringify({
         question: data.workspace.question,
         sections: data.workspace.sections.map(({ title, purpose }) => ({ title, purpose })),
-        answer: data.answer || '', view: data.view || null,
+        answer: [data.brief?.map(block => block.text).join('\n\n'), data.answer].filter(Boolean).join('\n\n'), view: data.view || null,
       }).slice(0, 12_000);
       if (data.workspace.question || data.answerWarning) {
         $('canvas-workspace').hidden = true;
@@ -236,13 +322,32 @@ async function askAI() {
         nextRecord = draftRecord || { id: crypto.randomUUID(), scope: storedScope, revision: 0 };
       }
       const previous = latestCanvas || previousCanvas;
-      canvas.render(program, data.sources, previous?.state || {}, previous?.program);
+      const interactive = !!data.canvas || Array.isArray(data.brief) || program.sections.some(section => section.type !== 'reading');
+      const handoff = interactive ? 'workspace' : 'answer';
+      canvas.render(program, data.sources, previous?.state || {}, previous?.program, ready => {
+        if (aiRequest !== current) return;
+        if (ready) revealWorkspace(current, handoff);
+        else setWorkspacePhase();
+      });
+      setWorkspacePhase('mounting', handoff);
+      workspaceHandoff = true;
+      keepBrief = !interactive;
+      renderSourcePreview($('source-preview'), data.scope === storedScope ? data.previewSources ?? [] : [], demo);
       canvasSources = data.sources; draftRecord = nextRecord;
       if (draftRecord) {
         draftRecord.context = { goal: taskContext.goal, sourceIds: [...new Set([...taskContext.sourceIds, ...componentSourceIds(program)])] };
         draftRecord.course = $('course').value;
       }
-      showCanvas(program);
+      if (data.scope === storedScope && data.brief?.length) {
+        if (data.brief.length !== streamed.length || data.brief.some((block, index) => block.text !== streamed[index])) {
+          $('live-answer-text').replaceChildren();
+          for (const { text } of data.brief) appendReading($('live-answer-text'), text, data.sources);
+        }
+        $('live-answer-heading').textContent = 'Brief';
+        $('live-answer-status').hidden = true;
+        keepBrief = true;
+      }
+      showCanvas(program, false);
       return;
     }
     $('answer-text').textContent = data.answer;
@@ -268,6 +373,11 @@ async function askAI() {
   } catch (error) { if (error.name !== 'AbortError' && aiRequest === current) notice(error.message); }
   finally {
     if (aiRequest === current) {
+      if (!keepBrief) clearLiveAnswer();
+      if (!workspaceHandoff) {
+        setWorkspacePhase();
+        renderSourcePreview($('source-preview'), []);
+      }
       setBusy(false);
     }
   }
@@ -294,7 +404,7 @@ function showResultsMode(active = true) {
   else workspace.prepend(home);
 }
 
-function showCanvas(program) {
+function showCanvas(program, focus = true) {
   const target = $('canvas-workspace');
   const readingOnly = program.sections?.every(section => section.type === 'reading');
   target.dataset.view = readingOnly ? 'answer' : program.sections ? 'workspace' : 'tool';
@@ -305,7 +415,7 @@ function showCanvas(program) {
   $('canvas-sources').disabled = false;
   $('canvas-sources').setAttribute('aria-expanded', 'false');
   showResultsMode();
-  $('canvas-title').focus();
+  if (focus) $('canvas-title').focus();
 }
 
 function courseOptions(courses) {
@@ -329,17 +439,20 @@ function date(value) {
 }
 
 async function load() {
-  [status, { courses }] = await Promise.all([api('/api/status'), api('/api/courses')]);
-  if (storedScope !== status.scope) {
+  const cached = await api('/api/courses');
+  ({ courses, demo } = cached);
+  const { scope } = cached;
+  if (storedScope !== scope) {
     if (storedScope !== undefined) { canvas.clear(); draftRecord = undefined; taskContext = undefined; $('canvas-workspace').hidden = true; }
-    storedScope = status.scope;
+    storedScope = scope;
     workspaceStore = storedScope ? createWorkspaceStore(storedScope) : undefined;
+    courseworkStatus = undefined;
   }
   await refreshSavedWork().catch(error => notice(error.message));
   const selected = $('course').value;
   $('course').replaceChildren(new Option('All courses', ''), ...courseOptions(courses));
   if (courses.some(course => course.id === selected)) $('course').value = selected;
-  $('demo-badge').hidden = !status.demo;
+  $('demo-badge').hidden = !demo;
   if (!courses.length) notice('No cached courses yet. If setup or start is running, collection is in progress. Otherwise run npx @ivanbard/dd2l setup (npm run setup from source).');
 }
 
@@ -433,6 +546,57 @@ function openPanel(title) {
   if (!$('panel').open) $('panel').showModal();
 }
 
+async function showWeeklyBrief() {
+  openPanel('Weekly brief');
+  const body = $('panel-body');
+  const status = element('p', 'Loading cached courses…');
+  status.setAttribute('role', 'status');
+  body.append(status);
+  const active = () => $('panel').open && body.contains(status);
+  try {
+    const { courses, scope } = await api('/api/courses');
+    if (!active()) return;
+    if (!courses.length) { status.textContent = 'Sync coursework in dd2l to build a weekly brief.'; return; }
+    const choices = element('fieldset', undefined, 'brief-courses');
+    choices.append(element('legend', 'Courses to include'));
+    for (const course of courses) {
+      const label = element('label');
+      const input = element('input');
+      input.type = 'checkbox'; input.value = course.id; input.checked = course.active;
+      label.append(input, course.name); choices.append(label);
+    }
+    const preview = element('textarea', undefined, 'brief-preview');
+    preview.readOnly = true; preview.rows = 9; preview.hidden = true;
+    preview.setAttribute('aria-label', 'Weekly brief preview');
+    const copy = element('button', 'Copy weekly brief', 'connect');
+    copy.type = 'button'; copy.disabled = true;
+    body.prepend(element('p', 'Preview the coursework you’ll share when you paste this brief into your agent.'), choices);
+    body.append(preview, copy);
+    let pending;
+    async function refresh() {
+      pending?.abort();
+      const params = new URLSearchParams({ scope: scope || '' });
+      for (const input of choices.querySelectorAll('input:checked')) params.append('course', input.value);
+      preview.hidden = true; preview.value = ''; copy.disabled = true;
+      if (!params.has('course')) { status.textContent = 'Select at least one course.'; return; }
+      const controller = pending = new AbortController();
+      status.textContent = 'Building the brief from local coursework…';
+      try {
+        const { markdown } = await api(`/api/weekly-brief?${params}`, controller.signal);
+        if (controller.signal.aborted || !active()) return;
+        preview.value = markdown; preview.hidden = false; copy.disabled = false;
+        status.textContent = '';
+      } catch (error) { if (!controller.signal.aborted && active()) status.textContent = error.message; }
+    }
+    choices.addEventListener('change', refresh);
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(preview.value); status.textContent = 'Weekly brief copied.'; }
+      catch { preview.focus(); preview.select(); status.textContent = 'Clipboard unavailable. Copy the selected brief manually.'; }
+    });
+    await refresh();
+  } catch (error) { if (active()) status.textContent = error.message; }
+}
+
 async function showCourses() {
   openPanel('Courses');
   const finish = startLoading($('panel-loading'), 'Loading cached courses');
@@ -484,15 +648,15 @@ async function showCourseworkSettings(section, accountStatus) {
     if (syncState === 'needs_login') info.append(element('p', 'School sign-in required to resume updates.'));
     summary.textContent = syncState === 'needs_login' ? 'How to sign in' : 'How to update coursework';
   };
-  if (status) {
-    render(status);
-    await accountStatus;
-  } else info.append(element('p', 'Checking coursework status…'));
+  if (courseworkStatus) render(courseworkStatus);
+  else if (demo) render({ demo });
+  else info.append(element('p', 'Checking coursework status…'));
+  await accountStatus;
   if (!section.isConnected || !$('panel').open) return;
   try {
     const current = await api('/api/status');
     if (!section.isConnected) return;
-    status = current;
+    courseworkStatus = current;
     render(current);
   } catch {
     info.replaceChildren(element('p', 'Could not load coursework status. Reopen Settings to try again.'));
@@ -618,6 +782,7 @@ $('canvas-restart').addEventListener('click', async () => {
 $('search-nav').addEventListener('click', () => $('prompt').focus());
 $('courses-nav').addEventListener('click', showCourses);
 $('settings-nav').addEventListener('click', () => showSettings());
+$('weekly-brief').addEventListener('click', showWeeklyBrief);
 $('refresh-widgets').addEventListener('click', refreshWidgets);
 $('close-panel').addEventListener('click', () => $('panel').close());
 $('panel').addEventListener('click', event => { if (event.target === $('panel')) {

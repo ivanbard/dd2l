@@ -25,6 +25,19 @@ function sourceTitle(tag, source, demo, label) {
   return heading;
 }
 
+export function renderSourcePreview(target, sources, demo) {
+  const cards = sources.map(source => {
+    const card = element('article', undefined, 'assignment-card');
+    const excerpt = source.excerpt.length > 420 ? `${source.excerpt.slice(0, 420).trimEnd()}…` : source.excerpt;
+    card.append(sourceTitle('h3', source, demo, `Open ${source.title} in Brightspace`),
+      element('p', `${source.courseName} · ${source.stale ? 'Stale cache' : 'Cached'}`, 'source-meta'),
+      element('p', excerpt, 'assignment-text'));
+    return card;
+  });
+  target.querySelector('.assignment-grid').replaceChildren(...cards);
+  target.hidden = !cards.length;
+}
+
 function rubricTable(rows, title) {
   const table = element('table', undefined, 'rubric-table');
   table.setAttribute('aria-label', title);
@@ -56,9 +69,8 @@ export function renderAssignmentWorkspace(target, workspace, demo, choose) {
   if (workspace.kind === 'task' && workspace.question && !workspace.choices?.length) heading.className = 'clarifying-message';
   target.append(heading);
   if (workspace.kind === 'task') {
-    if (workspace.question) {
-      if (workspace.choices?.length) appendChoices(target, workspace.choices, choose);
-    } else renderTask(target, workspace, demo);
+    if (workspace.choices?.length) appendChoices(target, workspace.choices, choose);
+    else if (!workspace.question || workspace.sections.length || workspace.research?.length) renderTask(target, workspace, demo);
     return;
   }
   if (workspace.status !== 'resolved') {
@@ -110,12 +122,12 @@ function appendChoices(target, choices, choose) {
 function renderTask(target, workspace, demo) {
   if (workspace.research?.length) {
     const live = element('div', undefined, 'research-status');
-    live.append(element('p', `Checked Brightspace during this request · ${workspace.research.length} connector operations`, 'retrieval-note'));
+    live.append(element('p', `Brightspace source checks · ${workspace.research.length} connector operations`, 'retrieval-note'));
     for (const item of workspace.research) live.append(element('p', `${item.section}: ${item.outcome}${item.message ? ` · ${item.message}` : ''}`, 'source-meta'));
     target.append(live);
   }
   if (workspace.catalogueCount < workspace.total) target.append(element('p',
-    `Planned from ${workspace.catalogueCount} of ${workspace.total} cached records. Narrow the course or describe the missing topic if needed.`, 'retrieval-note'));
+    `Considered ${workspace.catalogueCount} of ${workspace.total} cached records. Narrow the course or describe the missing topic if needed.`, 'retrieval-note'));
   for (const section of workspace.sections) {
     const group = element('section', undefined, 'task-section');
     group.append(element('h3', section.title), element('p', section.purpose, 'retrieval-note'));

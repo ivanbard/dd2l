@@ -15,11 +15,11 @@ export function createWorkspace(target, report, changed, exportDraft) {
   return {
     clear() { clearComponents(); custom.clear(); },
     setSaveStatus(message) { port?.postMessage({ type: 'save-status', message }); },
-    render(program, sources, previousState = {}, previousProgram) {
+    render(program, sources, previousState = {}, previousProgram, onSettled) {
       if (!validComponents(program)) {
         const state = previousProgram?.sections ? {} : previousState;
         if (!validCanvas(program) || !validCanvasState(state)) throw new Error('The generated workspace could not be verified.');
-        clearComponents(); custom.render(program, sources, state); return;
+        clearComponents(); custom.render(program, sources, state, onSettled); return;
       }
       if (!validComponents(program, sources)) throw new Error('Some workspace sources are no longer available. Your current draft has been retained.');
       const state = componentState(program, previousProgram, previousProgram?.sections ? previousState : undefined);
@@ -42,16 +42,26 @@ export function createWorkspace(target, report, changed, exportDraft) {
           } else if (data.type === 'ready') {
             clearTimeout(readyTimer);
             frame.inert = false;
-            requestAnimationFrame(() => requestAnimationFrame(() => { if (current === generation) frame.dataset.ready = 'true'; }));
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+              if (current !== generation || frame.inert) return;
+              frame.dataset.ready = 'true';
+              onSettled?.(true);
+            }));
           } else if (data.type === 'source' && typeof data.id === 'string') custom.inspectSource(data.id, sources);
-          else if (data.type === 'error' && typeof data.message === 'string') { clearTimeout(readyTimer); frame.inert = true; report(data.message.slice(0, 600)); }
+          else if (data.type === 'error' && typeof data.message === 'string') {
+            clearTimeout(readyTimer); frame.inert = true; report(data.message.slice(0, 600)); onSettled?.(false);
+          }
           else if (data.type === 'export') exportDraft(snapshotValue());
           else if (data.type === 'height' && Number.isFinite(data.height)) frame.style.height = `${Math.min(48000, Math.max(72, data.height))}px`;
         };
         frame.contentWindow.postMessage({ type: 'components-init', program, state, sources: sources.map(({ id, title, stale }) => ({ id, title, stale })) }, '*', [channel.port2]);
       }, { once: true });
       frame.src = '/component-frame'; target.replaceChildren(frame); target.hidden = false;
-      readyTimer = setTimeout(() => { if (current === generation) report('The workspace is still loading. Reopen Saved work or retry; your saved draft has been retained.'); }, 10000);
+      readyTimer = setTimeout(() => {
+        if (current !== generation) return;
+        report('The workspace is still loading. Reopen Saved work or retry; your saved draft has been retained.');
+        onSettled?.(false);
+      }, 10000);
     },
     snapshot() {
       if (!active) return custom.snapshot();

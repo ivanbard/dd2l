@@ -118,14 +118,22 @@ export function createWidgets(browse) {
       tile.append(grip);
     }
   }
-  function choose(title, items, action) {
+  async function choose(title, items, action) {
+    const panel = $('panel');
+    const list = node('div');
+    const pending = node('p', 'Loading options…');
+    pending.setAttribute('role', 'status');
+    list.append(pending);
     $('panel-title').textContent = title;
-    $('panel-body').replaceChildren();
+    $('panel-body').replaceChildren(list);
+    panel.showModal();
+    try { items = await items; }
+    catch (error) { pending.textContent = error.message; return; }
+    if (!list.isConnected || !panel.open) return;
     const filter = node('input');
     filter.type = 'search';
     filter.placeholder = 'Find a class or material…';
     filter.setAttribute('aria-label', 'Find a class or material');
-    const list = node('div');
     const show = () => {
       list.replaceChildren();
       for (const item of items.filter(item => item.label.toLowerCase().includes(filter.value.toLowerCase()))) list.append(button(item.label, () => {
@@ -133,22 +141,63 @@ export function createWidgets(browse) {
       }, 'course-item'));
       if (!list.children.length) list.append(node('p', 'No available items.'));
     };
-    if (items.length > 3) $('panel-body').append(filter);
-    $('panel-body').append(list);
+    if (items.length > 3) list.before(filter);
     filter.addEventListener('input', show);
     show();
-    $('panel').showModal();
+  }
+  function loadShortcutSources() {
+    const current = data;
+    current.shortcutRequest ??= fetch('/api/home/shortcuts').then(async response => {
+      if (!response.ok) throw new Error('Could not load course materials. Try again.');
+      const next = await response.json();
+      if (data !== current || next.scope !== current.scope) throw new Error('Coursework changed. Refresh widgets to try again.');
+      current.sources = next.sources;
+      return next.sources;
+    }).catch(error => {
+      current.shortcutRequest = undefined;
+      current.shortcutError = error.message;
+      throw error;
+    }).finally(() => {
+      const body = $('widget-shortcuts')?.querySelector('.widget-body');
+      if (data === current && body) renderShortcuts(body);
+    });
+    return current.shortcutRequest;
   }
   function pinPicker() {
-    const items = [
-      ...data.courses.map(c => ({ key: `course:${c.id}`, label: c.name })),
-      ...data.sources.map(s => ({ key: `source:${s.ref}`, label: `${s.courseName} · ${s.title}` })),
-    ];
-    const unique = [...new Map(items.map(item => [item.key, item])).values()];
-    choose('Pin a class or course material', unique.filter(item => !pins.includes(item.key)), item => {
+    const items = loadShortcutSources().then(sources => {
+      const options = [
+        ...data.courses.map(c => ({ key: `course:${c.id}`, label: c.name })),
+        ...sources.map(s => ({ key: `source:${s.ref}`, label: `${s.courseName} · ${s.title}` })),
+      ];
+      const unique = [...new Map(options.map(item => [item.key, item])).values()];
+      return unique.filter(item => !pins.includes(item.key));
+    });
+    choose('Pin a class or course material', items, item => {
       if (pins.length >= 20) { message('You can pin up to 20 shortcuts. Remove one to add another.'); return; }
       pins.push(item.key); save(); render();
     });
+  }
+  function renderShortcuts(body) {
+    body.replaceChildren();
+    for (const pin of pins) {
+      const course = data.courses.find(c => pin === `course:${c.id}`);
+      const source = data.sources?.find(s => pin === `source:${s.ref}`);
+      if (!course && !source) continue;
+      const row = node('div', undefined, 'shortcut-row');
+      row.append(button(course?.name || source.title, () => browse(course?.id || source.course, source?.title || ''), 'shortcut-link'));
+      if (editing) {
+        const remove = button('×', () => { pins = pins.filter(p => p !== pin); save(); render(); });
+        remove.setAttribute('aria-label', `Unpin ${course?.name || source.title}`);
+        row.append(remove);
+      }
+      body.append(row);
+    }
+    if (!data.sources && pins.some(pin => pin.startsWith('source:'))) {
+      const pending = node('p', data.shortcutError || 'Loading saved materials…', 'widget-empty');
+      pending.setAttribute('role', 'status');
+      body.append(pending);
+    }
+    if (!body.children.length) body.append(node('p', 'Keep the classes and materials you use most within reach.', 'widget-empty'));
   }
   function sourceRow(source, detail) {
     const row = button('', () => browse(source.course, source.title), 'widget-item');
@@ -199,22 +248,8 @@ export function createWidgets(browse) {
         tile.append(controls);
       }
       const body = node('div', undefined, 'widget-body');
-      if (widget.type === 'shortcuts') {
-        for (const pin of pins) {
-          const course = data.courses.find(c => pin === `course:${c.id}`);
-          const source = data.sources.find(s => pin === `source:${s.ref}`);
-          if (!course && !source) continue;
-          const row = node('div', undefined, 'shortcut-row');
-          row.append(button(course?.name || source.title, () => browse(course?.id || source.course, source?.title || ''), 'shortcut-link'));
-          if (editing) {
-            const remove = button('×', () => { pins = pins.filter(p => p !== pin); save(); render(); });
-            remove.setAttribute('aria-label', `Unpin ${course?.name || source.title}`);
-            row.append(remove);
-          }
-          body.append(row);
-        }
-        if (!body.children.length) body.append(node('p', 'Keep the classes and materials you use most within reach.', 'widget-empty'));
-      } else {
+      if (widget.type === 'shortcuts') renderShortcuts(body);
+      else {
         for (const source of data[widget.type]) body.append(sourceRow(source, widget.type === 'deadlines' ? `Due ${date(source.dueDate)}` : `${source.publishedAt ? date(source.publishedAt) + ' · ' : ''}${source.excerpt}`));
         if (!body.children.length) body.append(node('p', widget.type === 'deadlines' ? 'No upcoming deadlines in the cache. Sync onQ to check for updates.' : 'No announcements in the cache. Sync onQ to check for updates.', 'widget-empty'));
       }
@@ -249,6 +284,7 @@ export function createWidgets(browse) {
         storageKey = key;
       }
       data = next; message('Widgets updated from the local cache.');
+      if (pins.some(pin => pin.startsWith('source:'))) loadShortcutSources().catch(() => {});
     } catch (error) { message(error.message); }
     finally {
       grid.removeAttribute('aria-busy');

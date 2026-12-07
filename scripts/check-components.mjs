@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { readFile } from 'node:fs/promises';
 import { createUiServer } from '../src/ui-server.mjs';
 import { fixtures } from './component-fixture.mjs';
-import { buildTaskWorkspace, taskCatalogue } from '../src/task-workspace.mjs';
+import { buildTaskWorkspace, readingProgram, taskCatalogue } from '../src/task-workspace.mjs';
 import { demoInventory } from '../src/ui-demo.mjs';
 
 const server = createUiServer({ demo: true });
@@ -27,11 +27,23 @@ try {
   const task = buildTaskWorkspace({ title: 'Filter design', goal: fixtures.planner.goal, question: '',
     sections: [{ title: 'Requirements and rubric', purpose: 'Finish the report', sourceIds: ids }] }, catalogue, catalogue.length, catalogue.length);
   let program = { ...structuredClone(fixtures.planner), answer: `- **Check the requirements** and begin a draft [${ids[0]}].`, layout: 'columns' };
+  const reading = { text: `Include calculations and frequency response plots [${ids[0]}].`, sourceIds: [ids[0]] };
+  const readingQuestion = 'What goes in the filter report?';
+  const previewSources = task.sources.slice(0, 2);
   let release, started;
   await context.route('**/api/llm/answer', async route => {
     requests.push(route.request().postDataJSON());
     if (requests.length === 2) { started(); await new Promise(resolve => { release = resolve; }); }
-    await route.fulfill({ json: { ...task, components: program, answer: program.answer, scope } });
+    const readingOnly = requests.at(-1).q === readingQuestion;
+    const output = readingOnly ? readingProgram('Filter report requirements', readingQuestion, reading) : program;
+    const sources = readingOnly ? task.sources.filter(source => reading.sourceIds.includes(source.id)) : task.sources;
+    const data = { ...task, components: output, answer: output.answer, scope, sources };
+    if (requests.length === 1 || readingOnly) {
+      const events = [{ type: 'sources', scope, sources: previewSources },
+        readingOnly ? { type: 'reading', scope, text: reading.text, sources } : { type: 'workspace', scope },
+        { type: 'result', status: 200, data: { ...data, previewSources } }];
+      await route.fulfill({ contentType: 'application/x-ndjson', body: events.map(event => JSON.stringify(event) + '\n').join('') });
+    } else await route.fulfill({ json: data });
   });
   await page.goto(origin);
   await page.locator('#model option[value="model"]').waitFor({ state: 'attached' });
@@ -41,7 +53,34 @@ try {
     await page.locator('#prompt').press('Enter');
     await nextFrame.waitFor();
   };
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const watchHandoff = placeholder => page.evaluate(placeholder => {
+    const handoff = window.workspaceHandoff = { transitions: [] };
+    document.addEventListener('scrollend', () => {
+      handoff.arrival = {
+        top: document.querySelector('#canvas-workspace').getBoundingClientRect().top,
+        placeholderOpacity: Number(getComputedStyle(document.getElementById(placeholder)).opacity),
+      };
+    }, { once: true });
+    document.querySelector('#workspace-stage').addEventListener('transitionrun', event => {
+      if (event.propertyName === 'opacity') handoff.transitions.push(event.target.id);
+    }, { signal: (window.handoffObserver = new AbortController()).signal });
+  }, placeholder);
+  const checkHandoff = async placeholder => {
+    await page.waitForFunction(() => window.workspaceHandoff.arrival && window.workspaceHandoff.transitions.length >= 2, undefined, { timeout: 5_000 });
+    const { arrival, transitions } = await page.evaluate(() => window.workspaceHandoff);
+    assert.ok(arrival.top >= 0 && arrival.top <= 25, JSON.stringify(arrival));
+    assert.equal(arrival.placeholderOpacity, 1, 'The glass tile should still be visible when the scroll arrives.');
+    assert.deepEqual(new Set(transitions), new Set([placeholder, 'canvas-workspace']));
+    await page.locator(`#${placeholder}`).waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#source-preview').isVisible(), true);
+    assert.ok(await page.locator('#source-preview').evaluate(section => section.getBoundingClientRect().bottom <= 0));
+    await page.evaluate(() => window.handoffObserver.abort());
+  };
+  await watchHandoff('workspace-placeholder');
   await send('Help me finish the filter report');
+  await checkHandoff('workspace-placeholder');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   const frame = () => page.frameLocator('.generated-components');
   await frame().locator('li strong').getByText('Check the requirements', { exact: true }).waitFor();
   assert.match(await frame().getByRole('heading', { name: 'Requirements', exact: true }).evaluate(element => getComputedStyle(element).fontFamily), /^"?Manrope\b/);
@@ -172,8 +211,42 @@ try {
   assert.match(await readFile(await (await recovery).path(), 'utf8'), /Unsaved text must remain exportable/);
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Discard unsaved copy', exact: true }).click();
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  await page.reload();
+  await page.locator('#model option[value="model"]').waitFor({ state: 'attached' });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await watchHandoff('live-answer');
+  await page.locator('#prompt').fill(readingQuestion);
+  await page.locator('#prompt').press('Enter');
+  await frame().getByText('Include calculations and frequency response plots', { exact: false }).waitFor();
+  assert.equal(await page.locator('#source-preview').isVisible(), true, 'The finished reading answer should keep the cached coursework.');
+  await checkHandoff('live-answer');
+  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  await page.locator('#source-preview').getByText(previewSources[1].title, { exact: true }).waitFor();
+  await navigate('#new-chat');
+  await page.evaluate(() => {
+    document.addEventListener('scroll', function cancelHandoff() {
+      if (document.getElementById('workspace-stage').dataset.phase !== 'mounting') return;
+      document.removeEventListener('scroll', cancelHandoff);
+      document.getElementById('new-chat').click();
+    });
+  });
+  await page.locator('#prompt').fill(readingQuestion);
+  await page.locator('#prompt').press('Enter');
+  await page.waitForFunction(() => !document.getElementById('prompt').value);
+  assert.equal(await page.locator('#workspace-stage').getAttribute('data-phase'), null);
+  assert.equal(await page.locator('#source-preview').isVisible(), false);
+  assert.equal(await page.locator('.generated-components').count(), 0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('#prompt').fill(readingQuestion);
+  await page.locator('#prompt').press('Enter');
+  await page.locator('#workspace-stage[data-phase="ready"]').waitFor();
+  assert.equal(await page.locator('#live-answer').isVisible(), false);
+  assert.ok(await page.locator('#source-preview').evaluate(section => !section.hidden && section.getBoundingClientRect().bottom <= 0));
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log('Mantine workspace checks passed: draft autosave/reopen/export, generation follow-ups, notes retention, sources, access revocation, account isolation, concurrency and mobile.');
+  console.log('Mantine workspace checks passed: reading and interactive handoffs, reduced motion, cancellation, draft autosave/reopen/export, follow-ups, notes, source access, account isolation, concurrency and mobile.');
 } catch (error) {
   if (page) console.error(await page.locator('#notice').textContent().catch(() => 'Page unavailable'));
   throw error;

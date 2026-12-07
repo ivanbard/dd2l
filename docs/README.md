@@ -1,27 +1,29 @@
 # dd2l guide
 
-A direct, read-only Brightspace connector for a customizable, promptable student companion. The first target is one Queen's onQ account on Windows.
+A direct, read-only Brightspace connector for a customizable, promptable student companion. It connects to one school account at a time on Windows.
 
-The connector signs in using your installed Google Chrome browser, reuses a protected school session, inventories course data, and can refresh a selected course or rotate through all accessible courses. It runs directly against Brightspace; no MCP server or model provider is involved.
+The connector signs in using your installed Google Chrome browser, reuses a protected school session, inventories course data, and can refresh a selected course or rotate through all accessible courses. It talks directly to Brightspace. Personal agent access is optional and uses the local cache.
 
 ## Run
 
-Setup lists Queen's onQ and lets you enter another school's HTTPS Brightspace
-URL. The `https://` prefix is optional and added automatically. Pasted course URLs are reduced to their site origin; credentials embedded
-in a URL are rejected. The selected site is saved after successful sign-in and
-reused by subsequent connector commands and cached source links. Existing
-Queen's installations keep working without setup changes. Other schools remain
-unverified; use the issue link shown during setup to request official support.
+Search for your school in setup, or choose **My school isn't listed** to enter
+its HTTPS Brightspace URL. Setup adds the `https://` prefix when omitted, reduces
+pasted course URLs to their site origin, and rejects URLs with embedded
+credentials. The selected site is saved after successful sign-in and
+reused by subsequent connector commands and cached source links. Use the issue
+link shown during custom setup to request another school option.
 Stop the worker and run `logout` before switching accounts or schools.
 
 The guided source-checkout path is `npm ci`, then `npm run setup`. Setup asks
-before connecting onQ, completes school sign-in, opens the UI, and runs sync in
-the same terminal. Use `npm start -- start` on later launches. Keep the terminal
-open; Ctrl+C stops both. If sign-in expires, rerun setup. Collection remains
-incremental, with the same batching and 15-minute cadence described below.
+you to select your school, completes sign-in, opens the UI, and runs sync in
+the same terminal, where Ctrl+C stops both. Use `npm start -- start` on later launches
+to open the UI and sync in the background. You can close the terminal and later run
+`npm start -- stop` to shut down the worker. Use `npm start -- start --foreground`
+to run with the saved session in the terminal. If sign-in expires, rerun setup.
+Collection remains incremental, with the same batching and 15-minute cadence described below.
 
-The npm package exposes `dd2l setup` and `dd2l start` (or `npx @ivanbard/dd2l setup` and
-`npx @ivanbard/dd2l start` without a global install) once published. It has no interactive
+The npm package exposes `dd2l setup`, `dd2l start`, and `dd2l stop` once published.
+Use `npx @ivanbard/dd2l <command>` without a global install. It has no interactive
 install hook. The repository has not been published by this setup change.
 
 For manual operation:
@@ -47,13 +49,39 @@ npm run audit -- --all
 npm run sync -- --all
 ```
 
-Replace `COURSE_ID` with the numeric ID. `sync` keeps running in the terminal until Ctrl+C; shutdown waits for the current bounded audit to finish. Without `--course`, sync reuses the last selected course and pins that choice for subsequent polls. Keep the computer and terminal running. If the school session expires, the worker stops with `needs_login`; run `login`, then restart `sync`. Temporary failures back off, and server retry guidance is respected. Concurrent mutating commands are prevented by a process lock; `status` can inspect a running worker.
+Replace `COURSE_ID` with the numeric ID. `sync` keeps running in the terminal until Ctrl+C. Without `--course`, sync reuses the last selected course and pins that choice for subsequent polls. Keep the computer and terminal running. If the school session expires, the worker stops with `needs_login`; run `login`, then restart `sync`. Temporary failures back off, and server retry guidance is respected. Concurrent mutating commands are prevented by a process lock; `status` can inspect a running worker.
 
 `--all` rotates through up to five accessible course offerings per pass, including historical courses still accessible to this account. It preserves the pinned single-course selection. Each course's assignment, document and discussion cursors are saved after its audit commits; another pass resumes the remaining objects. Sync waits 15 minutes between passes, so a full sweep can take multiple polling intervals. A rate-limit response stops further reads in that pass and honors the server's retry delay.
 
 For a sustained foreground check, run `npm run soak -- --minutes 180`. This uses the real sync cadence, writes structural results to the ignored `.dd2l/soak-summary.json`, and stops after the observation window and any in-progress audit finish. It does not force session expiry or bypass MFA. A one-minute smoke run has passed; a multi-hour run remains to be performed.
 
 Run `npm start -- --help` for commands and `npm test` for the focused checks.
+
+## Use dd2l with a personal agent
+
+On Home, open **Weekly brief**, choose the courses you want to share and review the preview. Select **Copy weekly brief** and paste it into your agent. Try “Plan my school week around my work shifts. Flag any date I should verify in Brightspace.”
+
+The brief lists dated deadlines in the next seven days, available assignment instructions, and announcements from the past seven days. Dates use UTC. Source links and the last successful reads are included with per-course cache coverage. An unsuccessful refresh or a successful read older than 24 hours marks cached evidence stale. Check Brightspace for stale, missing, or conflicting dates. An empty list means the local cache had no matching items. The brief excludes grades, feedback, submission status, drafts, credentials, and attached files.
+
+An agent that can run commands on the Windows computer running dd2l can read the brief directly. Use either command from a source checkout.
+
+```powershell
+node bin/dd2l.mjs brief
+node bin/dd2l.mjs brief --course 12345 --course 67890 --json
+```
+
+Use `dd2l brief` with an installed package. The default covers active courses. Get IDs from `dd2l courses` or the coverage section of the Markdown brief. Both formats read the existing cache and can run alongside sync, including while the dd2l UI is closed. Start sync separately to refresh the cache.
+
+For a local MCP client, add a server using the `stdio` transport. Replace the path and sample numeric course ID in the configuration below.
+
+```json
+{
+  "command": "node",
+  "args": ["C:/path/to/dd2l/bin/dd2l.mjs", "mcp", "--course", "12345"]
+}
+```
+
+Add one `--course` per allowed ID, or use `mcp --all` to grant access to all active courses. If the MCP client filters environment variables, pass your Windows `LOCALAPPDATA` path to the server process. The client can call the read-only `weekly_brief` tool with no arguments. It returns Markdown and structured data for the configured courses. Restart the server if you change school accounts. Only connect a client you’re comfortable sharing that coursework with. A client may send tool results to a cloud model even when the MCP server runs locally. For agents that run entirely in the cloud, copy and share the preview through the agent’s normal chat.
 
 ## UI prototype
 
@@ -81,23 +109,36 @@ starts a request. Loading the app, typing and changing models never send coursew
 **Local search** for local keyword retrieval and assignment views. New search
 clears workspace context and restores the connected model default.
 
-Adaptive mode has no assignment-specific prompt gate or fixed intent list.
-The first model call receives the request, prior workspace goal and selected
-source references, accessible course names, and up to 400 catalogue previews
-(maximum 400 characters of source text each). Catalogue selection includes
-keyword matches, previous references, and diverse course/category records.
+For a question about a specific assignment's requirements, dd2l can resolve the
+course and assignment locally. It checks the assignment and course content in
+Brightspace when required sources are missing from the cache. Available evidence
+goes to the selected model in one call and appears in a cited reading workspace.
+If dd2l cannot retrieve the requirements, it shows the assignment details and
+direct Brightspace link.
+
+For other requests, dd2l ranks cached coursework locally using the request,
+named courses, prior sources, and new connector findings. It sends up to 12
+sources with excerpts of up to 2,200 characters of source text, along with
+accessible course names and any prior workspace context. The model can return a
+cited answer, interactive program, clarification, or request to look up evidence.
+The browser shows up to two cached source excerpts, then displays complete
+cited paragraphs or bullets as the model writes them. Interactive workspaces
+can lead with a short brief above a placeholder while the program is generated.
+Once the result is ready, the browser scrolls to the placeholder and fades it
+into the finished answer or interactive workspace. Verified cached sources
+remain above the result and can be found by scrolling back up.
 When evidence is missing, stale, or needs a current check, the model can request
-read-only connector operations and plan again. It can discover courses and course
+read-only connector operations. It can discover courses and course
 areas, read discovered content files, assignment details/rubrics/own status and
 attachments, quiz metadata/own attempts, discussion forums/topics/posts, overview
 attachments, grades, announcements and calendar events. Supported document links
 can be followed from those resources. Discovery returns request-local handles;
 the model cannot supply arbitrary network URLs. New observations update the same
 inventory, without changing the sync course or traversal cursors. Freshly retrieved
-records receive priority in the next catalogue.
+records receive priority in the next shortlist.
 
-Research allows at most two operations per planning turn, four read rounds and
-eight connector operations. A final planning turn must finish with available
+Research allows at most two operations per turn, four read rounds and
+eight connector operations. The final response uses available
 evidence or explain what is missing. Requests have a five-minute overall deadline;
 each operation may involve several bounded API/document reads. Calendar discovery
 covers the previous 30 and next 120 days. Live reads share the connector queue with
@@ -105,12 +146,11 @@ sync, so an in-progress course pass can delay them. Use the UI opened by `dd2l s
 to share its connector; standalone `npm run ui` acquires the inventory lock for each
 operation and reports if another command owns it.
 
-The model chooses source IDs and purpose-specific groups in relevance order,
-or asks for clarification. The server validates the plan, enforces the selected
-course scope, and rechecks current access before assembling sources.
+The model cites evidence from the shortlist. The server validates source
+references, enforces the selected course scope, and rechecks current access.
 
-After planning, another model call normally generates a bounded Mantine composition:
-title, short answer, goal, layout (`columns`, `tabs` or `stack`), and sections selected
+An interactive Mantine workspace includes a title, short answer, goal, layout
+(`columns`, `tabs` or `stack`), and sections selected
 from explanations with source references, checklists, rubrics with verified points,
 personal planned work dates, notes and generated practice. `ui/component-contract.js`
 validates the schema, source IDs, state and actions. Trusted React/Mantine code runs
@@ -142,8 +182,8 @@ fragment (up to 60,000 characters), CSS (20,000), and a JavaScript function body
 (60,000), grounded in up to 24 selected excerpts of 8,000 characters each. The
 interface can be a planner, practice session, rubric explorer, form, diagram or
 calculator. It is not limited to a catalogue of prebuilt task widgets. All calls
-use the selected model and plan limits: normally two calls, up to five planning
-calls plus one canvas call when researching. Clarifications use only planning. Failed
+use the selected model and plan limits. Cached requests normally use one call.
+Live research can take up to four read rounds before the final response. Failed
 generation retains the verified source view; no retries or fallback models are
 billed automatically. Sources and cache coverage remain available from **Sources**.
 

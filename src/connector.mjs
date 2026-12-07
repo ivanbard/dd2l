@@ -58,6 +58,11 @@ function assignmentSamples(folders, grades) {
   return [...new Set([withGrade ?? withRubric ?? folders[0], withRubric].filter(Boolean))];
 }
 
+function assignmentInstructions(folder) {
+  const custom = descriptionContent(folder.CustomInstructions);
+  return custom.text || custom.links.length ? custom : descriptionContent(folder.Instructions);
+}
+
 function feedbackEntity(folder, identity, submissions, groups) {
   if (folder.DropboxType !== 1 && folder.GroupTypeId == null) return { type: 'user', entityId: id(identity.Identifier) };
   // A group-category ID identifies the assignment's grouping, not a submitter.
@@ -216,7 +221,7 @@ export class Connector {
             }
           } else if (action.section === 'assignments') {
             for (const folder of requireData(await read('assignments', `${le}/dropbox/folders/`, { list: true })).filter(visible)) {
-              offer('assignment', { assignmentId: id(folder.Id) }, folder.Name, descriptionContent(folder.Instructions).text);
+              offer('assignment', { assignmentId: id(folder.Id) }, folder.Name, assignmentInstructions(folder).text);
             }
           } else if (action.section === 'quizzes') {
             const list = await read('quizzes', `${le}/quizzes/`, { list: true });
@@ -262,7 +267,8 @@ export class Connector {
             const entity = feedbackEntity(folder, identity, submissions.data, groups);
             if (entity) await read('own_feedback', `${path}/feedback/${entity.type}/${entity.entityId}`);
             for (const file of detail.Attachments || folder.Attachments || []) if (file.FileId != null && visible(file)) offer('assignment_file', { assignmentId: target.assignmentId, fileId: id(file.FileId) }, file.FileName || file.Name);
-            links(descriptionContent(detail.Instructions || folder.Instructions), { assignmentId: target.assignmentId });
+            const instructions = assignmentInstructions(detail);
+            links(instructions.links.length ? instructions : assignmentInstructions(folder), { assignmentId: target.assignmentId });
           }
         } else if (target.kind === 'topic') {
           const { node } = await topic(target.topicId);

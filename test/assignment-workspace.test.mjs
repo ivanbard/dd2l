@@ -49,6 +49,9 @@ test('ambiguous assignments and semesters require a choice; missing targets neve
   assert.equal(assignmentWorkspace(inventory, 'assignment 3', '1', '20').status, 'missing');
   assert.equal(assignmentWorkspace(inventory, 'assignment 2 ELEC 4250').status, 'missing');
   assert.equal(assignmentWorkspace(inventory, 'assignment 2 ELEC 999').status, 'missing');
+  assert.equal(assignmentWorkspace(inventory, 'What are the requirements for 425 assignment 2?').status, 'choose');
+  assert.equal(assignmentWorkspace(inventory, 'What are the requirements for 999 assignment 2?', '1').status, 'missing');
+  assert.equal(assignmentWorkspace(inventory, 'What are the requirements for 425 assignment 2?', '1').id, '20');
   assert.equal(assignmentWorkspace(inventory, 'frequency response'), null);
 });
 
@@ -113,18 +116,17 @@ test('HTTP workspace and AI share resolved evidence, validate context, and re-re
   let calls = 0;
   let failExplanation = false;
   const server = createUiServer({ inventoryPath: join(directory, 'inventory.sqlite'), llm: {
-    planWorkspace: async (q, model, { catalogue }) => ({ title: 'Your task', goal: q,
-      question: q === 'assignment 3' ? 'Assignment 3 is not in the cache. Which activity did you mean?' : q === 'assignment 2' ? 'Which Assignment 2?' : '',
-      sections: ['assignment 2', 'assignment 3'].includes(q) ? [] : [{ title: 'Criteria', purpose: 'Review the grading criteria',
-        sourceIds: catalogue.filter(source => source.category === 'rubric').map(source => source.id) }] }),
-    generateWorkspace: async (q, model, sources) => {
-    calls++;
-    if (failExplanation) throw Object.assign(new Error('Provider unavailable'), { public: true });
-    assert.equal(model, 'model');
-    assert.ok(sources.some(source => source.category === 'rubric'));
-    assert.ok(sources.every(source => source.course === '1'));
-    return { title: 'Your workspace', answer: 'Grounded answer.', html: '<h1>Work through the criteria</h1>', css: '', js: '' };
-  } } });
+    respondWorkspace: async (q, model, { sources }) => {
+      if (q === 'assignment 3') return { title: 'Your task', question: 'Assignment 3 is not in the cache. Which activity did you mean?' };
+      if (q === 'assignment 2') return { title: 'Your task', question: 'Which Assignment 2?' };
+      calls++;
+      if (failExplanation) throw Object.assign(new Error('Provider unavailable'), { public: true });
+      assert.equal(model, 'model');
+      assert.ok(sources.some(source => source.category === 'rubric'));
+      assert.ok(sources.every(source => source.course === '1'));
+      return { program: { title: 'Your workspace', answer: 'Grounded answer.', html: '<h1>Work through the criteria</h1>', css: '', js: '' } };
+    },
+  } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
@@ -160,4 +162,94 @@ test('HTTP workspace and AI share resolved evidence, validate context, and re-re
   store.commit({ Identifier: 4 }, 'https://school.example', [{ ...enrollments, data: [] }], {}, { complete: true, data: [] });
   assert.equal((await search({ q: 'assignment 2', course: '1' })).status, 404);
   assert.equal((await fetch(sourceUrl)).status, 404);
+});
+
+test('a cached assignment question goes straight to one grounded reading workspace', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dd2l-assignment-'));
+  const store = new Store(directory);
+  const enrollments = { ...enrollment, complete: true, data: [
+    { OrgUnit: { Id: 1, Name: 'CISC/SOFT 437 Performance Analysis' }, Access: { CanAccess: true } },
+    { OrgUnit: { Id: 2, Name: 'ELEC 425 Signals' }, Access: { CanAccess: true } },
+  ] };
+  const assignments = course => ({ ...listing(course), data: listing(course).data.map(item =>
+    ({ ...item, Name: item.Name === 'Assignment 2' ? 'Assignment 4' : item.Name })) });
+  const marking = row('assignment_file', '20/attachments/7', { text: 'Allow five minutes for questions.' });
+  const commit = (rows, access = enrollments) => store.commit({ Identifier: 4 }, 'https://school.example', rows, {}, access);
+  const third = { Id: 22, Name: 'Assignment 3', DueDate: '2026-11-13T23:59:00-05:00' };
+  const firstCourse = assignments('1');
+  firstCourse.data.push(third);
+  commit([enrollments, firstCourse, assignments('2'), marking]);
+  let plans = 0, explanations = 0, revoke = '';
+  const question = 'what are the requirements for a good presentation for 437 assignment 4';
+  const checks = [];
+  const server = createUiServer({ inventoryPath: store.path, connector: {
+    async browse(action, { scope, resources }) {
+      checks.push(action.section || action.action);
+      assert.equal(scope, '1');
+      const item = { resource: 'assignment-3', kind: 'assignment', title: third.Name };
+      if (action.section === 'assignments' && action.query === 'assignment 3') {
+        resources.set(item.resource, item);
+        return { outcome: 'available', resources: [item] };
+      }
+      if (action.action === 'read') assert.ok(resources.has(action.resource));
+      return { outcome: 'available', resources: [] };
+    },
+  }, llm: {
+    async respondWorkspace(q) {
+      plans++;
+      return { title: 'Clarify', goal: q, question: 'Which requirements?', sections: [], requests: [] };
+    },
+    async explainAssignmentRequirements(q, model, sources) {
+      explanations++;
+      assert.equal(q, question);
+      assert.equal(model, 'gpt-6.2-sol');
+      assert.ok(sources.every(source => source.course === '1'));
+      const source = sources.find(source => source.excerpt.includes(marking.data.text));
+      assert.ok(source);
+      if (revoke === 'file') commit([{ ...marking, outcome: 'denied' }]);
+      if (revoke === 'course') {
+        const remaining = { ...enrollments, data: enrollments.data.slice(1) };
+        commit([remaining], remaining);
+      }
+      return { text: `Allow five minutes for questions. [${source.id}]`, sourceIds: [source.id] };
+    },
+  } });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const ask = (q = question, course = '', context = null) => fetch(`${origin}/api/llm/answer`, { method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ q, course, context, model: 'gpt-6.2-sol', consent: true }) });
+  const result = await (await ask()).json();
+  const [reading] = result.components.sections;
+  assert.equal(reading.type, 'reading');
+  assert.match(reading.text, /five minutes/);
+  assert.equal((await fetch(`${origin}/api/source?id=${reading.sourceIds[0]}`)).status, 200);
+  assert.equal(plans, 0);
+  assert.equal(explanations, 1);
+  for (const response of [await ask(`${question} and assignment 20`), await ask(`${question} and 20`),
+    await ask(`${question} as of today`), await ask(question, '2')]) {
+    assert.equal((await response.json()).workspace.question, 'Which requirements?');
+  }
+  const missing = await (await ask('what were the requirements for assignment 3 in soft 437', '', result.workspace.context)).json();
+  assert.equal(missing.workspace.question, '');
+  assert.match(missing.answerWarning, /found no readable instructions/);
+  assert.deepEqual(checks, ['assignments', 'read', 'content']);
+  assert.equal(missing.sources[0].dueDate, third.DueDate);
+  assert.match(missing.sources[0].url, /db=22&ou=1$/);
+  commit([{ ...marking, outcome: 'failed' }]);
+  assert.match((await (await ask()).json()).answerWarning, /found no readable instructions/);
+  assert.equal(plans, 4);
+  assert.equal(explanations, 1);
+  commit([marking]);
+  revoke = 'file';
+  assert.equal((await ask()).status, 409);
+  commit([marking]);
+  revoke = 'course';
+  assert.equal((await ask()).status, 409);
+  assert.equal(explanations, 3);
 });

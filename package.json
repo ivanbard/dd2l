@@ -1,7 +1,7 @@
 {
   "name": "@ivanbard/dd2l",
   "version": "0.2.0",
-  "description": "A local, read-only student companion for Queen's onQ: sync coursework, search sources, and optionally connect ChatGPT.",
+  "description": "A local, read-only student companion for Brightspace: sync coursework, search sources, and optionally connect ChatGPT.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -51,17 +51,18 @@
   },
   "dependencies": {
     "@clack/prompts": "^1.8.1",
-    "@napi-rs/canvas": "^1.0.13",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@napi-rs/canvas": "^1.2.1",
     "fflate": "^0.8.3",
     "htmlparser2": "12.0.0",
     "jose": "^6.2.15",
-    "playwright-core": "1.58.2",
-    "unpdf": "2.0.0"
+    "playwright-core": "1.65.2",
+    "unpdf": "2.2.3"
   },
   "devDependencies": {
-    "@mantine/core": "9.8.0",
-    "@mantine/dates": "9.8.0",
-    "@mantine/hooks": "9.8.0",
+    "@mantine/core": "9.8.3",
+    "@mantine/dates": "9.8.3",
+    "@mantine/hooks": "9.8.3",
     "dayjs": "1.11.23",
     "esbuild": "0.28.2",
     "react": "19.3.1",

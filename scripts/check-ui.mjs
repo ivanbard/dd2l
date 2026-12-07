@@ -17,11 +17,15 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const gate = () => { let release; const promise = new Promise(resolve => { release = resolve; }); return { promise, release }; };
+  let statusRequests = 0, shortcutRequests = 0;
   const app = gate(), initial = gate(), modelStatus = gate(), home = gate(), waits = new Map([
-    ['/api/status', initial], ['/api/courses', initial], ['/api/llm/status', modelStatus], ['/api/home', home],
+    ['/api/courses', initial], ['/api/llm/status', modelStatus], ['/api/home', home],
   ]);
   await page.route('**/api/**', async route => {
-    await waits.get(new URL(route.request().url()).pathname)?.promise;
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/status') statusRequests++;
+    if (path === '/api/home/shortcuts') shortcutRequests++;
+    await waits.get(path)?.promise;
     await route.continue();
   });
   await page.route('**/app.js', async route => { await app.promise; await route.continue(); }, { times: 1 });
@@ -39,7 +43,7 @@ try {
     assert.ok(await select.evaluate(element => Number(getComputedStyle(element).opacity) < 1));
   }
   assert.equal(await page.locator('.composer-footer .dot-loader').count(), 0);
-  waits.delete('/api/status'); waits.delete('/api/courses');
+  waits.delete('/api/courses');
   initial.release();
   await page.locator('#course:enabled').waitFor();
   assert.equal(await page.locator('#model').isDisabled(), true);
@@ -56,6 +60,23 @@ try {
   const loadingSlots = await widgetSlots();
   waits.delete('/api/home'); home.release();
   await page.locator('#widget-deadlines').waitFor();
+  assert.equal(statusRequests, 0, 'Home should render without loading detailed inventory status');
+  assert.equal(shortcutRequests, 0, 'Home should render without loading the shortcut catalogue');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: 'Weekly brief', exact: true }).click();
+  const brief = page.getByRole('textbox', { name: 'Weekly brief preview' });
+  await brief.waitFor({ state: 'visible' });
+  assert.match(await brief.inputValue(), /Recursion/);
+  assert.match(await brief.inputValue(), /Filter design/);
+  await page.getByRole('checkbox', { name: /ELEC 425/ }).uncheck();
+  await brief.waitFor({ state: 'visible' });
+  assert.doesNotMatch(await brief.inputValue(), /Filter design/);
+  await page.getByRole('button', { name: 'Copy weekly brief', exact: true }).click();
+  await page.getByText('Weekly brief copied.', { exact: true }).waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(copied.replace(/\r\n/g, '\n'), await brief.inputValue());
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
   assert.equal(await page.locator('#widget-help').isVisible(), false);
   assert.equal(await placeholders.count(), 0);
   assert.equal(await page.locator('#widget-grid').getAttribute('aria-busy'), null);
@@ -107,7 +128,7 @@ try {
     return { counts, busy };
   });
   assert.deepEqual(loaderLifetime, { counts: [1, 1, 0], busy: 'false' });
-  assert.equal(await page.locator('.widget').count(), 3);
+  assert.equal(await page.locator('#widget-grid > .widget').count(), 3);
   assert.match(await page.locator('#widget-deadlines').textContent(), /Assignment 3/);
   assert.match(await page.locator('#widget-announcements').textContent(), /Midterm review/);
   assert.match(await page.locator('#heading').evaluate(element => getComputedStyle(element).fontFamily), /^"?Manrope\b/);
@@ -200,12 +221,16 @@ try {
   await page.locator('#widget-deadlines.size-1x1.col-1').waitFor();
   await page.locator('#customize-widgets').click();
   await page.locator('#widget-announcements').getByRole('button', { name: 'Remove', exact: true }).click();
-  assert.equal(await page.locator('.widget').count(), 2);
+  assert.equal(await page.locator('#widget-grid > .widget').count(), 2);
   await page.locator('#add-widget').click();
   await page.locator('#panel-body').getByRole('button', { name: 'Class announcements' }).click();
-  assert.equal(await page.locator('.widget').count(), 3);
+  assert.equal(await page.locator('#widget-grid > .widget').count(), 3);
   await page.locator('#customize-widgets').click();
+  const pickerRead = gate();
+  waits.set('/api/home/shortcuts', pickerRead);
   await page.locator('.pin-shortcut').click();
+  await page.locator('#panel-body').getByText('Loading options…').waitFor();
+  waits.delete('/api/home/shortcuts'); pickerRead.release();
   await page.locator('#panel-body').getByRole('button', { name: /Assignment 3/ }).click();
   assert.match(await page.locator('#widget-shortcuts').textContent(), /Assignment 3/);
   await page.locator('#customize-widgets').click();
@@ -237,9 +262,15 @@ try {
   await page.mouse.up();
   await page.locator('#widget-deadlines.size-2x2.row-3').waitFor();
   await page.locator('#customize-widgets').click();
+  const savedMaterial = gate();
+  waits.set('/api/home/shortcuts', savedMaterial);
   await page.reload();
   await page.locator('#widget-deadlines.row-3').waitFor();
   await page.locator('#widget-deadlines.size-2x2').waitFor();
+  await page.locator('#widget-announcements').waitFor();
+  await page.locator('#widget-shortcuts').getByText('Loading saved materials…').waitFor();
+  waits.delete('/api/home/shortcuts'); savedMaterial.release();
+  await page.locator('#widget-shortcuts').getByRole('button', { name: 'Assignment 3 · Recursion' }).waitFor();
   const savedSlots = await widgetSlots();
   const failedRefresh = gate();
   await page.route('**/api/home', async route => { await failedRefresh.promise; await route.fulfill({ status: 503 }); }, { times: 1 });
@@ -295,11 +326,14 @@ try {
   await page.screenshot({ path: '.dd2l/ui-results.png' });
   await page.locator('#nav-toggle').click();
   assert.equal(await currentSection.isVisible(), true);
+  const settingsResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/status');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const settings = page.getByRole('dialog', { name: 'Settings' });
   assert.deepEqual(await settings.getByRole('heading', { level: 3 }).allTextContents(), ['Coursework', 'ChatGPT']);
   const courseworkStatus = settings.getByText('Demo mode uses sample coursework.');
   await courseworkStatus.waitFor();
+  await settingsResponse;
+  assert.equal(statusRequests, 1);
   assert.equal(await settings.getByRole('heading', { name: 'Coursework', exact: true }).evaluate(element => getComputedStyle(element).fontWeight), '700');
   assert.equal(await courseworkStatus.evaluate(async element => {
     const { fontWeight, fontSize, fontFamily } = getComputedStyle(element);

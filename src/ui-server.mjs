@@ -3,26 +3,32 @@ import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { readInventory, searchInventory, homeInventory } from './ui-data.mjs';
+import { readInventory, searchInventory, homeInventory, shortcutInventory } from './ui-data.mjs';
 import { demoInventory } from './ui-demo.mjs';
 import { ChatGPT } from './llm.mjs';
-import { assignmentWorkspace } from './assignment-workspace.mjs';
-import { composeTaskWorkspace, validTaskContext, taskCatalogue } from './task-workspace.mjs';
+import { assignmentWorkspace, namedCourseIds } from './assignment-workspace.mjs';
+import { requirementsAssignment, composeAssignmentRequirements, composeTaskWorkspace, validTaskContext, taskCatalogue, readingProgram } from './task-workspace.mjs';
 import { validCanvasContext, validCanvas } from '../ui/canvas-contract.js';
 import { canvasDocument } from './canvas.mjs';
 import { createResearch } from './research.mjs';
 import { createHash } from 'node:crypto';
 import { validComponents, validComponentContext } from '../ui/component-contract.js';
 import { componentDocument } from './component-frame.mjs';
+import { weeklyBrief, WeeklyBriefError, weeklyCourseIds, weeklyMarkdown } from './weekly-brief.mjs';
 
 const root = fileURLToPath(new URL('../ui/', import.meta.url));
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 const workspaceScope = inventory => inventory.scope ? createHash('sha256').update(JSON.stringify([inventory.scope, inventory.origin || 'demo'])).digest('hex') : null;
-const sourcesAvailable = (before, after, sources, course) => {
-  if (workspaceScope(before) !== workspaceScope(after)) return false;
-  const ids = new Set(taskCatalogue(after, course).map(source => source.id));
-  return sources.every(source => ids.has(source.id));
+const sourceAvailability = (before, after, course) => {
+  if (workspaceScope(before) !== workspaceScope(after)) return null;
+  const currentSources = new Map(taskCatalogue(after, course).map(source => [source.id, source]));
+  return source => {
+    const current = currentSources.get(source.id);
+    return current && (current.status === source.status || !['missing', 'inaccessible', 'not_configured'].includes(current.status));
+  };
 };
+const previewCards = sources => sources.map(({ id, title, url, courseName, stale, excerpt }) =>
+  ({ id, title, url, courseName, stale, excerpt: excerpt.length > 420 ? `${excerpt.slice(0, 420).trimEnd()}…` : excerpt }));
 
 function signInPage(connected, first = false) {
   const title = connected ? (first ? "You're using your ChatGPT plan" : 'ChatGPT connected') : 'Sign-in did not complete';
@@ -46,10 +52,16 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
   llm = demo ? null : new ChatGPT(join(process.env.LOCALAPPDATA || '', 'dd2l')) } = {}) {
   return createServer(async (req, res) => {
     const authority = `127.0.0.1:${res.socket.localPort}`;
-    const send = (status, body, type = 'application/json', policy) => {
+    let streaming = false;
+    const headers = (status, type, policy) => {
       res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin', 'X-Frame-Options': policy ? 'SAMEORIGIN' : 'DENY',
         'Content-Security-Policy': policy || "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" });
+    };
+    const send = (status, body, type = 'application/json', policy) => {
+      if (res.destroyed || res.writableEnded) return;
+      if (streaming) { res.end(`${JSON.stringify({ type: 'result', status, data: body })}\n`); return; }
+      headers(status, type, policy);
       res.end(type === 'application/json' ? JSON.stringify(body) : body);
     };
     const callback = req.method === 'GET' && req.url.startsWith('/auth/callback?');
@@ -95,7 +107,10 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
           if (!validTaskContext(context)) { send(400, { error: 'Invalid workspace context.' }); return; }
           if (!validCanvasContext(canvas)) { send(400, { error: 'Invalid canvas state.' }); return; }
           if (!validComponentContext(components) || (components && canvas)) { send(400, { error: 'Invalid component workspace.' }); return; }
-          const inventory = readInventory(inventoryPath);
+          const refreshInventory = () => readInventory(inventoryPath, undefined, course);
+          const named = !course && !components && !canvas && !context?.sourceIds.length
+            ? namedCourseIds(readInventory(inventoryPath, 'courses').courses, q) : [];
+          const inventory = named.length === 1 ? readInventory(inventoryPath, undefined, named[0]) : refreshInventory();
           if (components && data.scope !== workspaceScope(inventory)) { send(409, { error: 'The school account changed. Reopen your saved work for this account.' }); return; }
           if (components && !validComponents(components.program, taskCatalogue(inventory, course))) { send(404, { error: 'Some workspace sources are no longer accessible. Your saved draft remains on this device.' }); return; }
           if (course && !inventory.courses.some(c => c.id === course)) { send(404, { error: 'Course is not available in this inventory.' }); return; }
@@ -107,29 +122,74 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
           res.on('close', abort);
           try {
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
-            const research = createResearch({ connector, inventoryPath, scope: course, accountScope: inventory.scope || '', signal });
-            const task = await composeTaskWorkspace(llm, inventory, request, model, course, context, signal,
-              () => readInventory(inventoryPath), research);
+            const publish = req.headers.accept === 'application/x-ndjson' ? (current, event) => {
+              if (res.destroyed || signal.aborted) return;
+              if (!streaming) {
+                headers(200, 'application/x-ndjson');
+                streaming = true;
+              }
+              res.write(`${JSON.stringify({ ...event, scope: workspaceScope(current) })}\n`);
+            } : undefined;
+            let previewSources = [];
+            const onSources = publish && ((current, candidates) => {
+              if (previewSources.length || !candidates.length) return;
+              previewSources = candidates.slice(0, 2);
+              publish(current, { type: 'sources', sources: previewCards(previewSources) });
+            });
+            const onProgress = publish && ((current, candidates, reading) => {
+              if (reading.type === 'workspace') { publish(current, reading); return; }
+              const sources = candidates.filter(source => reading.sourceIds.includes(source.id))
+                .map(({ id, title, url, stale }) => ({ id, title, url, stale }));
+              publish(current, { type: 'reading', text: reading.text, sources });
+            });
+            const target = requirementsAssignment(inventory, q, course);
+            const direct = target && await composeAssignmentRequirements(inventory, target, q,
+              () => readInventory(inventoryPath, undefined, target.course),
+              createResearch({ connector, inventoryPath, scope: target.course, accountScope: inventory.scope || '',
+                signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]) }), { signal, onSources });
+            const result = direct ||
+              await composeTaskWorkspace(llm, inventory, request, model, course, context, signal, refreshInventory,
+                createResearch({ connector, inventoryPath, scope: course, accountScope: inventory.scope || '', signal }),
+                { previous: components || canvas, onSources, onProgress });
+            const { task } = result;
+            const evidenceInventory = result.inventory || inventory;
             if (task.workspace.question) {
-              const current = readInventory(inventoryPath);
-              const choice = !selected && workspaceScope(current) === workspaceScope(inventory) && assignmentWorkspace(current, q, course);
+              const current = refreshInventory();
+              const choice = !selected && workspaceScope(current) === workspaceScope(evidenceInventory) && assignmentWorkspace(current, q, course);
               const choices = choice?.status === 'choose' ? choice.choices.filter(item => !course || item.course === course) : [];
               if (choices.length > 1) task.workspace.choices = choices;
               send(200, task); return;
             }
+            const evidence = [...task.sources, ...previewSources];
+            const firstCourse = evidence[0]?.course;
+            const evidenceCourse = evidence.every(source => source.course === firstCourse) ? firstCourse : course;
+            const refreshEvidence = () => readInventory(inventoryPath, undefined, evidenceCourse);
+            const checkEvidence = current => sourceAvailability(evidenceInventory, current, course);
             try {
-              const generated = await llm.generateWorkspace(`Goal: ${task.workspace.goal}\nCurrent request: ${request}`, model, task.sources, components || canvas, signal);
-              if (!validComponents(generated, task.sources) && !validCanvas(generated)) throw new Error('Invalid generated workspace');
-              const currentInventory = readInventory(inventoryPath);
-              if (!sourcesAvailable(inventory, currentInventory, task.sources, course)) {
+              if (result.warning) {
+                const available = checkEvidence(refreshEvidence());
+                if (!available || !task.sources.every(available)) {
+                  send(409, { error: 'Coursework access changed during generation. Refresh before continuing.' }); return;
+                }
+                send(200, { ...task, answerWarning: result.warning }); return;
+              }
+              const generated = direct ? readingProgram(task.workspace.title, task.workspace.goal,
+                await llm.explainAssignmentRequirements(q, model, task.sources, signal,
+                  onProgress && (event => onProgress(evidenceInventory, task.sources, event)))) : result.program;
+              const standard = validComponents(generated, task.sources);
+              if (!standard && !validCanvas(generated)) throw new Error('Invalid generated workspace');
+              const currentInventory = refreshEvidence();
+              const available = checkEvidence(currentInventory);
+              if (!available || !task.sources.every(available)) {
                 send(409, { error: 'Coursework access changed during generation. Refresh before continuing.' }); return;
               }
-              send(200, { [validComponents(generated, task.sources) ? 'components' : 'canvas']: generated, answer: generated.answer,
-                scope: workspaceScope(currentInventory), ...task });
+              send(200, { [standard ? 'components' : 'canvas']: generated, answer: generated.answer,
+                scope: workspaceScope(currentInventory), brief: result.brief,
+                ...(publish && { previewSources: previewCards(previewSources.filter(available)) }), ...task });
             } catch (error) {
               if (controller.signal.aborted) throw error;
-              const currentInventory = readInventory(inventoryPath);
-              if (!sourcesAvailable(inventory, currentInventory, task.sources, course)) {
+              const available = checkEvidence(refreshEvidence());
+              if (!available || !task.sources.every(available)) {
                 send(409, { error: 'Coursework access changed. Refresh before continuing.' }); return;
               }
               send(200, { ...task, answerWarning: error.public ? error.message : 'AI explanation is unavailable. Your selected sources are available below.' });
@@ -140,14 +200,30 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
         return;
       }
       if (req.method !== 'GET') { send(405, { error: 'This route is read-only.' }); return; }
+      if (url.pathname === '/api/weekly-brief') {
+        try {
+          const ids = weeklyCourseIds(url.searchParams.getAll('course'));
+          const now = Date.now();
+          const inventory = demo ? demoInventory({ brief: true, now }) : readInventory(inventoryPath, 'weekly-brief', ids);
+          if (url.searchParams.has('scope') && (url.searchParams.get('scope') || null) !== workspaceScope(inventory)) {
+            send(409, { error: 'The school account changed. Close and reopen the weekly brief.' }); return;
+          }
+          send(200, { markdown: weeklyMarkdown(weeklyBrief(inventory, ids, now)) });
+        } catch (error) {
+          if (!(error instanceof WeeklyBriefError)) throw error;
+          send(400, { error: error.message });
+        }
+        return;
+      }
       if (url.pathname.startsWith('/api/')) {
-        if (!['/api/status', '/api/courses', '/api/search', '/api/home', '/api/source', '/api/workspace-sources'].includes(url.pathname)) { send(404, { error: 'Not found.' }); return; }
+        if (!['/api/status', '/api/courses', '/api/search', '/api/home', '/api/home/shortcuts', '/api/source', '/api/workspace-sources'].includes(url.pathname)) { send(404, { error: 'Not found.' }); return; }
         const query = url.searchParams.get('q') || '';
         const course = url.searchParams.get('course') || '';
         const assignment = url.searchParams.get('assignment') || '';
         if (assignment && (!/^\d+$/.test(assignment) || !course)) { send(400, { error: 'Invalid assignment context.' }); return; }
         if (query.length > 500 || (course && !/^\d+$/.test(course))) { send(400, { error: 'Use a query of at most 500 characters and a valid course.' }); return; }
-        const inventory = demo ? demoInventory() : readInventory(inventoryPath);
+        const view = url.pathname === '/api/courses' ? 'courses' : url.pathname === '/api/home' ? 'home' : undefined;
+        const inventory = demo ? demoInventory({ now: Date.now() }) : readInventory(inventoryPath, view);
         if (course && !inventory.courses.some(item => item.id === course)) { send(404, { error: 'Course is not available in this inventory.' }); return; }
         if (url.pathname === '/api/workspace-sources') {
           const ids = (url.searchParams.get('ids') || '').split(',');
@@ -170,7 +246,8 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
           courseCount: inventory.courses.length, sourceCount: inventory.sources.length,
           lastSuccess: inventory.sources.map(source => source.lastSuccess).filter(Boolean).sort().at(-1) || null });
         else if (url.pathname === '/api/home') send(200, { ...homeInventory(inventory), demo });
-        else if (url.pathname === '/api/courses') send(200, { courses: inventory.courses });
+        else if (url.pathname === '/api/home/shortcuts') send(200, shortcutInventory(inventory));
+        else if (view === 'courses') send(200, { courses: inventory.courses, demo, scope: workspaceScope(inventory) });
         else send(200, { ...searchInventory(inventory, query, course), workspace: query ? assignmentWorkspace(inventory, query, course, assignment) : null, demo });
         return;
       }

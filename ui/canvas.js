@@ -38,7 +38,7 @@ export function createCanvas(target, report) {
     } catch (error) { if (error.name !== 'AbortError' && generation === current) report(error.message); }
   }
 
-  function render(next, sources, savedState = state) {
+  function render(next, sources, savedState = state, onSettled) {
     if (!validCanvas(next) || !validCanvasState(savedState)) throw new Error('The generated workspace could not be verified.');
     clear();
     program = next; state = savedState;
@@ -69,12 +69,14 @@ export function createCanvas(target, report) {
             if (generation !== current || frame.inert) return;
             frame.focus({ preventScroll: true });
             frame.dataset.ready = 'true';
+            onSettled?.(true);
           }));
         }
         else if (data.type === 'height' && Number.isFinite(data.height)) frame.style.height = `${Math.min(12000, Math.max(72, data.height))}px`;
         else if (data.type === 'error' && typeof data.message === 'string') {
           frame.inert = true;
           lastError = data.message.slice(0, 600); report(lastError);
+          onSettled?.(false);
         }
         else if (data.type === 'source' && typeof data.id === 'string') inspect(data.id, sources, current);
       };
