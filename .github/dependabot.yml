@@ -3,6 +3,10 @@ updates:
   - package-ecosystem: npm
     directory: /
     target-branch: dev
+    groups:
+      mantine:
+        patterns:
+          - "@mantine/*"
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
