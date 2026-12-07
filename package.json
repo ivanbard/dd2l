@@ -1,6 +1,6 @@
 {
   "name": "@ivanbard/dd2l",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A local, read-only student companion for Brightspace: sync coursework, search sources, and optionally connect ChatGPT.",
   "license": "MIT",
   "repository": {
