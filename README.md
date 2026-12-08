@@ -30,6 +30,9 @@ For later visits, run `npx @ivanbard/dd2l start` to launch in the background and
 setup again. Connect ChatGPT in Settings if you want AI answers; **Local search**
 works without it.
 
+Each run prints a private workspace link. Keep that link private and use the
+latest one when opening dd2l in a new browser; it grants access to your local cache.
+
 To run from a source checkout instead:
 
 ```powershell

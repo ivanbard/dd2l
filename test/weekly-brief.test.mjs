@@ -1,3 +1,4 @@
+import { authenticatedFetch } from '../scripts/http-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -85,6 +86,7 @@ test('weekly brief reports dated evidence, respects cached access and shares onl
 
   server = createUiServer({ inventoryPath: store.path });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const fetch = authenticatedFetch(server);
   const base = `http://127.0.0.1:${server.address().port}`;
   const { scope } = await (await fetch(`${base}/api/courses`)).json();
   const preview = await fetch(`${base}/api/weekly-brief?course=42&scope=${scope}`);

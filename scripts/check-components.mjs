@@ -21,7 +21,7 @@ try {
   page.on('request', request => { if (!request.url().startsWith(origin) && !request.url().startsWith('blob:')) external.push(request.url()); });
   await context.route('**/api/llm/status', route => route.fulfill({ json: { active: 'model', accounts: [] } }));
   await context.route('**/api/llm/models', route => route.fulfill({ json: { models: [{ id: 'model', name: 'Test model' }] } }));
-  let scope = (await (await fetch(`${origin}/api/status`)).json()).scope;
+  let scope = (await (await fetch(`${origin}/api/status`, { headers: { Cookie: `dd2l_session_${server.address().port}=${server.accessToken}` } })).json()).scope;
   const ids = fixtures.sources.map(source => source.id);
   const catalogue = taskCatalogue(demoInventory());
   const task = buildTaskWorkspace({ title: 'Filter design', goal: fixtures.planner.goal, question: '',
@@ -45,7 +45,7 @@ try {
       await route.fulfill({ contentType: 'application/x-ndjson', body: events.map(event => JSON.stringify(event) + '\n').join('') });
     } else await route.fulfill({ json: data });
   });
-  await page.goto(origin);
+  await page.goto(`${origin}/#${server.accessToken}`);
   await page.locator('#model option[value="model"]').waitFor({ state: 'attached' });
   const send = async text => {
     const nextFrame = page.getByTitle(program.title, { exact: true }).and(page.locator('.generated-components[data-ready="true"]'));

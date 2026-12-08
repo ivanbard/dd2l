@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync, strToU8 } from 'fflate';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { createCanvas } from '@napi-rs/canvas';
 import { officeText } from '../src/office.mjs';
 import { readDocument, htmlContent } from '../src/documents.mjs';
@@ -10,6 +15,48 @@ import { collectSyllabus } from '../src/syllabus.mjs';
 import { youtubeTranscript } from '../src/media.mjs';
 
 const origin = 'https://onq.queensu.ca';
+
+test('repeated spreadsheet references stay within the extraction budget', () => {
+  const script = `
+    import { zipSync, strToU8 } from 'fflate';
+    import { officeText } from './src/office.mjs';
+    const shared = '<sst><si><t>' + 'A'.repeat(4000) + '</t></si></sst>';
+    const sheet = '<worksheet><row>' + '<c t="s"><v>0</v></c>'.repeat(12000) + '</row></worksheet>';
+    const result = officeText(zipSync({ 'xl/sharedStrings.xml': strToU8(shared), 'xl/worksheets/sheet1.xml': strToU8(sheet) }));
+    if (!result.truncated || result.text.length > 1000000) process.exit(1);
+  `;
+  const result = spawnSync(process.execPath, ['--max-old-space-size=32', '--input-type=module', '-e', script], {
+    cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+});
+
+test('PDF text and per-page messages share one aggregate limit', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dd2l-pdf-budget-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(join(directory, 'node_modules', 'unpdf'), { recursive: true });
+  await writeFile(join(directory, 'worker.mjs'), await readFile(new URL('../src/pdf-worker.mjs', import.meta.url)));
+  await writeFile(join(directory, 'node_modules', 'unpdf', 'package.json'), JSON.stringify({ type: 'module', exports: './index.mjs' }));
+  await writeFile(join(directory, 'node_modules', 'unpdf', 'index.mjs'), `
+    export async function getDocumentProxy() {
+      return { numPages: 4, loadingTask: { destroy: async () => {} }, getPage: async () => ({
+        getAnnotations: async () => [], streamTextContent: () => new ReadableStream({ start(c) {
+          c.enqueue({ items: [{ str: 'A'.repeat(300000) }] }); c.close();
+        } })
+      }) };
+    }
+    export async function extractText() { return { totalPages: 4, text: Array.from({ length: 4 }, () => 'A'.repeat(300000)) }; }
+    export async function renderPageAsImage() { throw new Error('unexpected image'); }
+  `);
+  const worker = new Worker(join(directory, 'worker.mjs'), { workerData: new Uint8Array() });
+  t.after(() => worker.terminate());
+  const result = await new Promise((resolve, reject) => { worker.once('message', resolve); worker.once('error', reject); });
+  assert.equal(result.error, undefined);
+  assert.equal(result.pages, 4);
+  assert.equal(result.truncated, true);
+  assert.ok(result.text.length <= 1_000_000);
+  assert.ok(result.pageTexts.reduce((total, text) => total + text.length, 0) <= 1_000_000);
+});
 
 test('modern Office extraction reads Word paragraphs, PowerPoint notes/slides and Excel shared strings/numbers', () => {
   const fixtures = [

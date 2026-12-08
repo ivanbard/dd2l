@@ -1,3 +1,4 @@
+import { authenticatedFetch } from '../scripts/http-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -298,6 +299,7 @@ test('AI HTTP writes require local JSON origin, bounded input and explicit cours
   let calls = 0;
   const server = createUiServer({ llm: { login: async () => { calls++; return { url: 'https://auth.openai.com' }; }, callback: async () => { throw new Error('secret'); } } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const fetch = authenticatedFetch(server);
   t.after(() => new Promise(resolve => server.close(resolve)));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const post = (path, body, headers = { Origin: origin, 'Content-Type': 'application/json' }) => fetch(origin + path, { method: 'POST', headers, body: JSON.stringify(body) });
@@ -321,6 +323,7 @@ test('sign-in callback renders themed success, returning and failure pages witho
     return { first: params.get('state') === 'first' };
   } } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const fetch = authenticatedFetch(server);
   t.after(() => new Promise(resolve => server.close(resolve)));
   const origin = `http://127.0.0.1:${server.address().port}`;
   for (const [state, status, heading] of [['first', 200, "You're using your ChatGPT plan"], ['returning', 200, 'ChatGPT connected'], ['failed', 400, 'Sign-in did not complete']]) {

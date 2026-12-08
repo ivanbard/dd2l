@@ -1,3 +1,4 @@
+import { authenticatedFetch } from '../scripts/http-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -128,6 +129,7 @@ test('HTTP workspace and AI share resolved evidence, validate context, and re-re
     },
   } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const fetch = authenticatedFetch(server);
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
     store.close();
@@ -215,6 +217,7 @@ test('a cached assignment question goes straight to one grounded reading workspa
     },
   } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const fetch = authenticatedFetch(server);
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
     store.close();

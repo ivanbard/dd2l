@@ -1,3 +1,4 @@
+import { authenticatedFetch } from '../scripts/http-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixtures } from '../scripts/component-fixture.mjs';
@@ -76,6 +77,7 @@ test('the production API composes components, binds prior drafts to account scop
     },
   } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const fetch = authenticatedFetch(server);
   t.after(async () => { server.close(); server.closeAllConnections(); store.close(); await rm(directory, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const post = (body, accept = 'application/json') => fetch(`${base}/api/llm/answer`, { method: 'POST',

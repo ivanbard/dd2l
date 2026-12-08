@@ -63,8 +63,9 @@ recreate the connection before publishing.
 3. On GitHub, draft a new release. Create a tag named exactly `vX.Y.Z` matching
    the merged `package.json` version, targeting that commit on `main`. Review
    the release notes and publish the release without marking it a prerelease.
-4. Watch **Publish to npm** in Actions. It checks out the tag, verifies the
-   version and that the commit belongs to `main`, then runs `npm ci` and
+4. Watch **Publish to npm** in Actions. A read-only job checks the tag's version
+   and ancestry using the validator from `main`. The publishing job then checks
+   out that verified commit by SHA, runs `npm ci` and
    `npm publish --provenance`. The existing `prepublishOnly` hook runs all tests,
    Chrome UI checks and npm package-content validation before uploading.
 5. After success, verify the released version (replace `X.Y.Z`):
