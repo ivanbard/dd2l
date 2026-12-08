@@ -207,9 +207,9 @@ test('the Windows CLI detaches after startup, syncs, and releases its lock on st
       import { syncBuiltinESMExports } from 'node:module';
       const exec = cp.execFile;
       cp.execFile = (file, args, options, done) => {
-        if (file === 'powershell.exe' && args.at(-1)?.startsWith('Start-Process ')) {
+        if (file === 'powershell.exe' && args.at(-1)?.includes('Start-Process -FilePath $url')) {
           queueMicrotask(() => done(null));
-          return;
+          return { stdin: { on() {}, end() {} } };
         }
         return exec(file, args, options, done);
       };
@@ -232,9 +232,11 @@ test('the Windows CLI detaches after startup, syncs, and releases its lock on st
     await new Session(directory).save({ origin: SCHOOL, csrf: 'fake', cookies: [],
       identity: { Identifier: '7' }, token: 'fake', expiresAt: Date.now() + 60 * 60_000 });
     const output = await run('start');
-    const url = output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
-    assert.ok(url, output);
-    assert.equal((await fetch(`${url}/api/status`)).status, 200);
+    const link = output.match(/http:\/\/127\.0\.0\.1:\d+\/#([\w-]+)/)?.[0];
+    assert.ok(link, output);
+    const url = new URL(link).origin;
+    const cookie = `dd2l_session_${new URL(link).port}=${new URL(link).hash.slice(1)}`;
+    assert.equal((await fetch(`${url}/api/status`, { headers: { Cookie: cookie } })).status, 200);
     await assert.rejects(run('start'), /Another dd2l command/);
     const summaryPath = join(directory, 'summary.json');
     const deadline = Date.now() + 3000;

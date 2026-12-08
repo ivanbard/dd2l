@@ -40,22 +40,39 @@ export function officeText(bytes) {
     parser.end(entries.get('xl/sharedStrings.xml'));
   }
   const sections = [];
+  let length = 0, truncated = false;
+  const addSection = text => {
+    if (!text) return;
+    const separator = sections.length ? 2 : 0;
+    const available = Math.max(0, 1_000_000 - length - separator);
+    if (text.length > available) truncated = true;
+    if (available) { sections.push(text.slice(0, available)); length += separator + Math.min(text.length, available); }
+  };
   for (const [name, xml] of [...entries].sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))) {
     if (name === 'xl/sharedStrings.xml') continue;
     if (name.startsWith('xl/worksheets/')) {
       const rows = []; let type, cell = '', value = false;
+      let available = Math.max(0, 1_000_000 - length - (sections.length ? 2 : 0));
+      const append = text => {
+        const separator = rows.length ? 1 : 0;
+        if (separator > available) { truncated = true; return; }
+        available -= separator;
+        if (text.length > available) truncated = true;
+        if (available || !text) rows.push(text.slice(0, available));
+        available -= Math.min(text.length, available);
+      };
       const parser = new Parser({ onopentag(tag, attrs) {
         if (tag === 'c') { type = attrs.t; cell = ''; }
         if (tag === 'v' || tag === 't') value = true;
       }, ontext(text) { if (value) cell += text; }, onclosetag(tag) {
         if (tag === 'v' || tag === 't') value = false;
-        if (tag === 'c') rows.push(type === 's' ? shared[Number(cell)] ?? '' : cell);
-        if (tag === 'row') rows.push('\n');
+        if (tag === 'c') append(type === 's' ? shared[Number(cell)] ?? '' : cell);
+        if (tag === 'row') append('\n');
       } }, { xmlMode: true, decodeEntities: true });
-      parser.end(xml); sections.push(rows.join('\t').replace(/\t*\n\t*/g, '\n'));
-    } else sections.push(xmlText(xml));
+      parser.end(xml); addSection(rows.join('\t').replace(/\t*\n\t*/g, '\n'));
+    } else addSection(xmlText(xml));
   }
   const text = sections.filter(Boolean).join('\n\n');
-  return { text: text.slice(0, 1_000_000), truncated: text.length > 1_000_000,
+  return { text, truncated,
     format: [...entries.keys()].some(key => key.startsWith('ppt/')) ? 'pptx' : [...entries.keys()].some(key => key.startsWith('word/')) ? 'docx' : 'xlsx' };
 }

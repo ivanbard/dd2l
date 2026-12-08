@@ -1,3 +1,4 @@
+import { authenticatedFetch } from '../scripts/http-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -95,7 +96,29 @@ test('live inventory is read-only and reflects sync revocations and missing cach
 test('local HTTP boundary rejects foreign sites, writes, invalid input and file traversal', async t => {
   const server = createUiServer({ demo: true });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const fetch = authenticatedFetch(server);
   t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  for (const path of ['/api/status', '/api/search', '/api/llm/status', '/component-frame', '/canvas-frame']) {
+    assert.equal((await globalThis.fetch(base + path)).status, 401);
+  }
+  assert.equal((await globalThis.fetch(`${base}/auth/session`, { method: 'POST', headers: { Origin: base, 'X-DD2L-Token': 'wrong' } })).status, 403);
+  assert.equal((await globalThis.fetch(`${base}/auth/session`, { method: 'POST', headers: { Origin: 'https://foreign.example', 'X-DD2L-Token': server.accessToken } })).status, 403);
+  const session = await globalThis.fetch(`${base}/auth/session`, { method: 'POST', headers: { Origin: base, 'X-DD2L-Token': server.accessToken } });
+  assert.equal(session.status, 204);
+  assert.match(session.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/);
+  assert.equal((await globalThis.fetch(`${base}/api/status`, { headers: { Cookie: session.headers.get('set-cookie') } })).status, 200);
+  const restarted = createUiServer({ demo: true });
+  await new Promise(resolve => restarted.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => restarted.close(resolve)));
+  const otherBase = `http://127.0.0.1:${restarted.address().port}`;
+  assert.equal((await globalThis.fetch(`${otherBase}/api/status`, { headers: { Cookie: session.headers.get('set-cookie') } })).status, 401);
+  assert.notEqual(restarted.accessToken, server.accessToken);
+  assert.equal((await globalThis.fetch(`${otherBase}/api/status`, { headers: { Cookie: `dd2l_session_${restarted.address().port}=${server.accessToken}` } })).status, 401);
+  const otherSession = await globalThis.fetch(`${otherBase}/auth/session`, { method: 'POST', headers: { Origin: otherBase, 'X-DD2L-Token': restarted.accessToken } });
+  const cookies = [session, otherSession].map(response => response.headers.get('set-cookie').split(';')[0]).join('; ');
+  assert.equal((await globalThis.fetch(`${base}/api/status`, { headers: { Cookie: cookies } })).status, 200);
+  assert.equal((await globalThis.fetch(`${otherBase}/api/status`, { headers: { Cookie: cookies } })).status, 200);
   const get = (path, options) => fetch(`http://127.0.0.1:${server.address().port}${path}`, options);
   const status = await get('/api/status');
   const { demo, scope } = await status.json();

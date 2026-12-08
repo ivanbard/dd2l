@@ -6,6 +6,18 @@ import { createWorkspace } from './workspace.js';
 import { validComponents, componentSourceIds } from './component-contract.js';
 import { createWorkspaceStore, exportWorkspaceDraft } from './workspace-storage.js';
 
+const token = location.hash.slice(1);
+if (/^[\w-]{43}$/.test(token)) {
+  history.replaceState(null, '', location.pathname + location.search);
+  const response = await fetch('/auth/session', { method: 'POST', headers: { 'X-DD2L-Token': token } });
+  if (!response.ok) {
+    const message = 'Could not open this workspace. Use the latest dd2l workspace link.';
+    document.getElementById('notice').textContent = message;
+    document.getElementById('notice').hidden = false;
+    throw new Error(message);
+  }
+}
+
 const $ = id => document.getElementById(id);
 const home = document.querySelector('.home');
 const navigation = $('navigation-menu');

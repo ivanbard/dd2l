@@ -12,8 +12,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  validate:
     if: ${{ !github.event.release.draft && !github.event.release.prerelease }}
+    name: Validate release
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.validate.outputs.commit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Validate release tag and main ancestry
+        id: validate
+        run: node scripts/check-release.mjs
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+  publish:
+    needs: validate
     name: Publish stable release
     runs-on: windows-2025
     timeout-minutes: 20
@@ -23,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: refs/tags/${{ github.event.release.tag_name }}
+          ref: ${{ needs.validate.outputs.commit }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -31,10 +54,6 @@ jobs:
           node-version: '24'
           cache: npm
           registry-url: https://registry.npmjs.org
-      - name: Validate release tag and main ancestry
-        run: node scripts/check-release.mjs
-        env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
       - name: Install npm with trusted publishing support
         run: npm install --global npm@11
       - run: npm ci

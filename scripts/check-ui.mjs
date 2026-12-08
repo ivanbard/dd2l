@@ -29,7 +29,7 @@ try {
     await route.continue();
   });
   await page.route('**/app.js', async route => { await app.promise; await route.continue(); }, { times: 1 });
-  await page.goto(`http://127.0.0.1:${server.address().port}`, { waitUntil: 'commit' });
+  await page.goto(`http://127.0.0.1:${server.address().port}/#${server.accessToken}`, { waitUntil: 'commit' });
   await page.waitForFunction(() => document.querySelector('.composer')?.offsetHeight === 128);
   const adaptiveHint = page.getByText('For adaptive workspaces, connect ChatGPT in Settings');
   assert.equal(await adaptiveHint.count(), 0);
@@ -49,6 +49,7 @@ try {
   assert.equal(await page.locator('#model').isDisabled(), true);
   waits.delete('/api/llm/status'); modelStatus.release();
   await page.locator('#model:enabled').waitFor();
+  assert.equal(await page.evaluate(() => location.hash), '');
   const placeholders = page.locator('#widget-grid .widget-placeholder');
   const widgetSlots = () => page.locator('#widget-grid > .widget').evaluateAll(tiles =>
     tiles.map(tile => [tile.offsetLeft, tile.offsetTop, tile.offsetWidth, tile.offsetHeight]));
@@ -355,7 +356,7 @@ try {
   await page.screenshot({ path: '.dd2l/ui-mobile.png' });
   const touchPage = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
   touchPage.on('pageerror', error => errors.push(error.message));
-  await touchPage.goto(`http://127.0.0.1:${server.address().port}`);
+  await touchPage.goto(`http://127.0.0.1:${server.address().port}/#${server.accessToken}`);
   await touchPage.locator('#widget-deadlines').waitFor();
   await touchPage.locator('#customize-widgets').click();
   assert.ok(await touchPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

@@ -132,7 +132,7 @@ try {
       return response.ok();
     };
     try {
-      await page.goto(origin);
+      await page.goto(`${origin}/#${server.accessToken}`);
       await at('#course option[value="103"]').waitFor({ state: 'attached' });
       if (llm || test.mode === 'live') await at(`#model option[value=${JSON.stringify(report.model)}]`).waitFor({ state: 'attached' });
       await at('#model').selectOption(test.mode === 'live' ? report.model : '');

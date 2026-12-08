@@ -106,8 +106,16 @@ export async function readDocument(client, path) {
       const { images, pageTexts, ...metadata } = extracted;
       let ocrFailed = false;
       let ocrPages = 0;
+      let remaining = Math.max(0, 1_000_000 - pageTexts.join('\n\n').length);
       for (const image of images) {
-        try { pageTexts[image.index] = await recognizeImage(image.bytes); ocrPages++; }
+        try {
+          const text = await recognizeImage(image.bytes);
+          const available = remaining + pageTexts[image.index].length;
+          if (text.length > available) metadata.truncated = true;
+          pageTexts[image.index] = text.slice(0, available);
+          remaining = Math.max(0, available - pageTexts[image.index].length);
+          ocrPages++;
+        }
         catch (error) { ocrFailed = true; result.textError = error.message; break; }
       }
       if (images.length) {

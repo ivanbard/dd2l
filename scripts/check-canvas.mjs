@@ -46,7 +46,7 @@ try {
     await route.fulfill({ json: { ...task, canvas: program, answer: program.answer } });
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  await page.goto(origin);
+  await page.goto(`${origin}/#${server.accessToken}`);
   await page.locator('#model option[value="model"]').waitFor({ state: 'attached' });
   const send = async query => {
     await page.locator('#prompt').fill(query);
