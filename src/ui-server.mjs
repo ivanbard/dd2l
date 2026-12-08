@@ -11,7 +11,7 @@ import { requirementsAssignment, composeAssignmentRequirements, composeTaskWorks
 import { validCanvasContext, validCanvas } from '../ui/canvas-contract.js';
 import { canvasDocument } from './canvas.mjs';
 import { createResearch } from './research.mjs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { validComponents, validComponentContext } from '../ui/component-contract.js';
 import { componentDocument } from './component-frame.mjs';
 import { weeklyBrief, WeeklyBriefError, weeklyCourseIds, weeklyMarkdown } from './weekly-brief.mjs';
@@ -50,8 +50,12 @@ ${connected ? '<a class="auth-usage" href="https://chatgpt.com/settings/usage" t
 
 export function createUiServer({ demo = false, connector, shutdownSignal, inventoryPath = connector?.store.path || join(process.env.LOCALAPPDATA || '', 'dd2l', 'inventory.sqlite'),
   llm = demo ? null : new ChatGPT(join(process.env.LOCALAPPDATA || '', 'dd2l')) } = {}) {
-  return createServer(async (req, res) => {
+  const token = randomBytes(32).toString('base64url');
+  const authorized = value => typeof value === 'string' && /^[\w-]{43}$/.test(value) &&
+    timingSafeEqual(Buffer.from(value), Buffer.from(token));
+  const server = createServer(async (req, res) => {
     const authority = `127.0.0.1:${res.socket.localPort}`;
+    const cookieName = `dd2l_session_${res.socket.localPort}`;
     let streaming = false;
     const headers = (status, type, policy) => {
       res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -70,6 +74,18 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
     }
     try {
       const url = new URL(req.url, `http://${authority}`);
+      if (url.pathname === '/auth/session') {
+        if (req.method !== 'POST' || req.headers.origin !== `http://${authority}` || !authorized(req.headers['x-dd2l-token'])) {
+          send(403, { error: 'Open dd2l using its workspace link.' }); return;
+        }
+        res.writeHead(204, { 'Set-Cookie': `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/`, 'Cache-Control': 'no-store' });
+        res.end(); return;
+      }
+      if (url.pathname.startsWith('/api/') || ['/canvas-frame', '/component-frame'].includes(url.pathname)) {
+        const cookies = (req.headers.cookie || '').split(';').map(value => value.trim());
+        const session = cookies.find(value => value.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
+        if (!authorized(session)) { send(401, { error: 'Open dd2l using its workspace link.' }); return; }
+      }
       if (callback) {
         try {
           if (!llm || demo) throw new Error('disabled');
@@ -266,6 +282,8 @@ export function createUiServer({ demo = false, connector, shutdownSignal, invent
       send(error.code === 'ENOENT' ? 404 : 503, { error: error.public ? error.message : error.code === 'ENOENT' ? 'Not found.' : 'Local data or AI service is unavailable. Retry after the current operation finishes.' });
     }
   });
+  server.accessToken = token;
+  return server;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -276,6 +294,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const controller = new AbortController();
   const server = createUiServer({ demo: values.demo, shutdownSignal: controller.signal });
   server.on('error', error => { console.error(`Could not start UI: ${error.code}`); process.exitCode = 1; });
-  server.listen(port, '127.0.0.1', () => console.log(`dd2l ${values.demo ? 'DEMO (sample data)' : '(local cached coursework)'}: http://127.0.0.1:${port}`));
+  server.listen(port, '127.0.0.1', () => console.log(`dd2l ${values.demo ? 'DEMO (sample data)' : '(local cached coursework)'}: http://127.0.0.1:${port}/#${server.accessToken}`));
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { controller.abort(); server.close(); server.closeAllConnections(); });
 }

@@ -5,9 +5,11 @@ import { log as terminalLog } from '@clack/prompts';
 
 function openBrowser(url, signal) {
   return new Promise((resolve, reject) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      `Start-Process -FilePath '${url}' -WindowStyle Hidden`], { windowsHide: true, timeout: 15_000, signal },
+    const child = execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '$url = [Console]::In.ReadToEnd(); Start-Process -FilePath $url -WindowStyle Hidden'], { windowsHide: true, timeout: 15_000, signal },
     error => error ? reject(error) : resolve());
+    child.stdin.on('error', () => {});
+    child.stdin.end(url);
   });
 }
 
@@ -35,7 +37,7 @@ export async function runApp(connector, { onUpdate, server,
       server.listen(port, '127.0.0.1', resolve);
     });
     if (signal.aborted) return;
-    const url = `http://127.0.0.1:${server.address().port}`;
+    const url = `http://127.0.0.1:${server.address().port}${server.accessToken ? `/#${server.accessToken}` : ''}`;
     if (onReady) await onReady(url);
     else {
       log(`Your workspace → ${url}\nKeep this terminal open; Ctrl+C stops the app and sync.`);

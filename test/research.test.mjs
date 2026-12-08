@@ -1,3 +1,4 @@
+import { authenticatedFetch } from '../scripts/http-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -139,6 +140,7 @@ test('a past-tense requirements question fetches an uncached assignment attachme
     },
   } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const fetch = authenticatedFetch(server);
   try {
     const url = `http://127.0.0.1:${server.address().port}`;
     const response = await fetch(`${url}/api/llm/answer`, { method: 'POST', headers: { Origin: url, 'Content-Type': 'application/json' },
@@ -240,6 +242,7 @@ test('the HTTP workspace request actually drives live discovery before canvas ge
     },
   } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const fetch = authenticatedFetch(server);
   t.after(() => new Promise(resolve => server.close(resolve)));
   const address = `http://127.0.0.1:${server.address().port}`;
   const response = await fetch(address + '/api/llm/answer', { method: 'POST', headers: { Origin: address, 'Content-Type': 'application/json' },
