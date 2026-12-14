@@ -57,7 +57,7 @@
     "htmlparser2": "12.0.0",
     "jose": "^6.2.15",
     "playwright-core": "1.65.2",
-    "unpdf": "2.2.3"
+    "unpdf": "3.0.0"
   },
   "devDependencies": {
     "@mantine/core": "9.8.3",
